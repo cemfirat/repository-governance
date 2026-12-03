@@ -1,0 +1,270 @@
+name: Reusable application security baseline
+
+on:
+  workflow_call:
+    inputs:
+      profile:
+        description: Explicit source, npm, composer or composer-npm profile
+        type: string
+        required: true
+      self-test:
+        description: Run synthetic scanner and policy regression fixtures
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout caller source without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+      - name: Install checksum-pinned scanner
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$RUNNER_TEMP/governance-trivy"
+          mkdir -p "$dest"
+          curl --fail --silent --show-error --location --retry 2 --max-time 180 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
+            --output "$dest/trivy.tar.gz"
+          printf '%s  %s\n' c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 "$dest/trivy.tar.gz" | sha256sum --check
+          tar -xzf "$dest/trivy.tar.gz" -C "$dest" -- trivy
+          "$dest/trivy" --version
+      - name: Verify tracked source and dependency evidence
+        shell: bash
+        env:
+          SECURITY_PROFILE: ${{ inputs.profile }}
+          SECURITY_SELF_TEST: ${{ inputs.self-test }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -I - <<'PY'
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import tempfile
+          
+          PROFILES = {
+              "source": set(), "npm": {"npm"}, "composer": {"composer"},
+              "composer-npm": {"composer", "npm"},
+          }
+          PAIRS = {"npm": ("package.json", "package-lock.json"),
+                   "composer": ("composer.json", "composer.lock")}
+          OTHER = {"yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
+                   "pyproject.toml", "Pipfile", "Pipfile.lock", "poetry.lock", "uv.lock",
+                   "setup.py", "setup.cfg", "go.mod", "go.sum", "Cargo.toml", "Cargo.lock",
+                   "Gemfile", "Gemfile.lock", "pom.xml", "build.gradle", "build.gradle.kts",
+                   "gradle.lockfile", "packages.config", "packages.lock.json",
+                   "Package.swift", "Package.resolved", "mix.exs", "mix.lock", "pubspec.yaml",
+                   "pubspec.lock", "deno.json", "deno.jsonc", "deno.lock"}
+          
+          class GateError(Exception):
+              pass
+          
+          def require(condition, message):
+              if not condition:
+                  raise GateError(message)
+          
+          def select_profile(paths, profile):
+              require(profile in PROFILES, "Unsupported security profile")
+              names = {Path(p).name for p in paths}
+              require(not any(n in OTHER or n.startswith("requirements") and n.endswith(".txt")
+                              or n.endswith((".csproj", ".fsproj", ".sbt")) for n in names),
+                      "Unsupported dependency manifest: review scope/profile")
+              selected = set()
+              for family, pair in PAIRS.items():
+                  found = [p for p in paths if Path(p).name in pair]
+                  if found:
+                      require(set(found) == set(pair),
+                              "Missing root manifest/lock pair or nested workspace: manual review")
+                      selected.add(family)
+              require(selected == PROFILES[profile], "Profile does not match tracked manifest pairs")
+              return selected
+          
+          def stage_tracked(root, target):
+              raw = subprocess.check_output(["git", "ls-tree", "-r", "-z", "HEAD"], cwd=root)
+              paths = []
+              for record in raw.split(b"\0"):
+                  if not record:
+                      continue
+                  meta, name = record.split(b"\t", 1)
+                  mode, kind, _ = meta.split()
+                  require(kind == b"blob" and mode in (b"100644", b"100755"),
+                          "Symlink, submodule or nonregular Git entry: manual scope review")
+                  rel = Path(os.fsdecode(name))
+                  src = root / rel
+                  require(not rel.is_absolute() and ".." not in rel.parts and
+                          src.resolve().is_relative_to(root) and src.is_file() and not src.is_symlink(),
+                          "Unsafe or missing tracked file")
+                  with src.open("rb") as f:
+                      require(not f.read(128).startswith(b"version https://git-lfs.github.com/spec/v1"),
+                              "Git LFS content not present: manual scope review")
+                  dest = target / rel
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copyfile(src, dest)
+                  paths.append(rel.as_posix())
+              require(paths, "No tracked files: scope review required")
+              return paths
+          
+          def expected_dependencies(target, family):
+              lock = json.loads((target / PAIRS[family][1]).read_text())
+              if family == "composer":
+                  for key in ("packages", "packages-dev"):
+                      require(isinstance(lock.get(key), list), "Invalid Composer lockfile")
+                  return {p["name"] for key in ("packages", "packages-dev") for p in lock[key]}
+              require(lock.get("lockfileVersion") in (2, 3) and isinstance(lock.get("packages"), dict),
+                      "Unsupported npm lockfile format")
+              names = set()
+              for path, entry in lock["packages"].items():
+                  if path.startswith("node_modules/") or "/node_modules/" in path:
+                      if not entry.get("link"):
+                          names.add(entry.get("name") or path.rsplit("node_modules/", 1)[-1])
+              return names
+          
+          def result_count(report, kind):
+              require(isinstance(report, dict) and isinstance(report.get("SchemaVersion"), int)
+                      and "ArtifactName" in report, "Invalid scanner report")
+              results = report.get("Results") or []
+              require(isinstance(results, list), "Invalid scanner results")
+              return sum(len(row.get(kind) or []) for row in results)
+          
+          def evaluate_dependencies(report, target, families):
+              result_count(report, "Vulnerabilities")
+              for family in families:
+                  lockfile = PAIRS[family][1]
+                  rows = [r for r in report.get("Results") or []
+                          if str(r.get("Target", "")).removeprefix("./") in
+                          (lockfile, str(target / lockfile))]
+                  require(rows, "Expected lockfile missing from scanner report")
+                  expected = expected_dependencies(target, family)
+                  actual = {p.get("Name") for row in rows for p in row.get("Packages") or []}
+                  require(expected <= actual, "Expected locked package missing from scanner inventory")
+              counts = {level: 0 for level in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")}
+              for row in report.get("Results") or []:
+                  for vuln in row.get("Vulnerabilities") or []:
+                      level = vuln.get("Severity")
+                      counts[level if level in counts else "UNKNOWN"] += 1
+              return counts
+          
+          def scanner(binary, work, target, kind):
+              output = work / (kind + "-report.json")
+              output.unlink(missing_ok=True)
+              env = {"PATH": os.environ["PATH"], "HOME": str(work), "LANG": "C.UTF-8"}
+              secret_config = work / "secret-config.yaml"
+              secret_config.write_text("skip-patterns: []\ndisable-allow-rules:\n  - markdown\n")
+              args = [str(binary), "fs", "--config=", "--ignorefile=",
+                      "--secret-config", str(secret_config), "--cache-dir", str(work / "cache"),
+                      "--disable-telemetry", "--skip-version-check", "--offline-scan",
+                      "--scanners", kind, "--format", "json", "--list-all-pkgs",
+                      "--include-dev-deps", "--no-progress", "--exit-code", "0",
+                      "--timeout", "8m", "--output", str(output), str(target)]
+              # Scanner output may contain credentials, package names or untrusted text.
+              proc = subprocess.run(args, cwd=work, env=env, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, check=False, timeout=540)
+              require(proc.returncode == 0 and output.is_file(),
+                      "Scanner failed or report missing; inspect locally with controlled access")
+              report = json.loads(output.read_text())
+              output.unlink()
+              if kind == "vuln":
+                  metadata = json.loads((work / "cache" / "db" / "metadata.json").read_text())
+                  updated = datetime.datetime.fromisoformat(metadata["UpdatedAt"].replace("Z", "+00:00"))
+                  age = datetime.datetime.now(datetime.timezone.utc) - updated
+                  require(datetime.timedelta(hours=-1) <= age <= datetime.timedelta(hours=72),
+                          "Vulnerability database timestamp outside accepted window")
+                  print("Advisory database updated:", updated.isoformat())
+              return report
+          
+          def self_test(binary, work):
+              for paths, profile, expected in [
+                  (["README.md"], "source", True),
+                  (["package.json", "package-lock.json"], "npm", True),
+                  (["composer.json", "composer.lock", "package.json", "package-lock.json"], "composer-npm", True),
+                  (["package.json"], "npm", False),
+                  (["package.json", "package-lock.json"], "source", False),
+                  (["nested/package.json", "nested/package-lock.json"], "npm", False),
+                  (["go.mod"], "source", False),
+              ]:
+                  try:
+                      select_profile(paths, profile)
+                      accepted = True
+                  except GateError:
+                      accepted = False
+                  require(accepted == expected, "Profile regression failed")
+              fixture = work / "fixture"
+              fixture.mkdir()
+              (fixture / "note.txt").write_text("Synthetic clean text.\n")
+              require(result_count(scanner(binary, work, fixture, "secret"), "Secrets") == 0,
+                      "Clean secret fixture failed")
+              # Ephemeral test-only key, never exported or logged.
+              subprocess.run(["openssl", "genrsa", "-traditional", "-out", str(fixture / "key.pem"), "2048"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=30)
+              require(result_count(scanner(binary, work, fixture, "secret"), "Secrets") > 0,
+                      "Secret detection self-test failed")
+              (fixture / "key.pem").unlink()
+              manifest = {"name": "security-smoke", "version": "1.0.0", "dependencies": {"lodash": "4.17.20"}}
+              lock = {"name": "security-smoke", "version": "1.0.0", "lockfileVersion": 3,
+                      "requires": True, "packages": {"": manifest,
+                          "node_modules/lodash": {"version": "4.17.20"}}}
+              (fixture / "package.json").write_text(json.dumps(manifest))
+              (fixture / "package-lock.json").write_text(json.dumps(lock))
+              counts = evaluate_dependencies(scanner(binary, work, fixture, "vuln"), fixture, {"npm"})
+              require(counts["HIGH"] + counts["CRITICAL"] > 0, "Known-vulnerable lockfile fixture failed")
+              # A missing package inventory must not be interpreted as clean.
+              try:
+                  evaluate_dependencies({"SchemaVersion": 2, "ArtifactName": "fixture", "Results": []},
+                                        fixture, {"npm"})
+              except GateError:
+                  pass
+              else:
+                  raise GateError("Missing scanner coverage regression failed")
+              print("Scanner self-tests passed (clean, secret, vulnerable dependency, missing evidence)")
+          
+          def main():
+              root = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+              binary = Path(os.environ["RUNNER_TEMP"]) / "governance-trivy" / "trivy"
+              with tempfile.TemporaryDirectory(prefix="security-baseline-", dir=os.environ["RUNNER_TEMP"]) as tmp:
+                  work = Path(tmp)
+                  target = work / "source"
+                  target.mkdir()
+                  sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+                  require(sha == os.environ["GITHUB_SHA"], "Checkout does not match event SHA")
+                  paths = stage_tracked(root, target)
+                  profile = os.environ["SECURITY_PROFILE"]
+                  families = select_profile(paths, profile)
+                  if os.environ["SECURITY_SELF_TEST"] == "true":
+                      self_test(binary, work)
+                  secrets = result_count(scanner(binary, work, target, "secret"), "Secrets")
+                  print("Source SHA:", sha, "| Profile:", profile, "| Tracked files:", len(paths))
+                  print("Recognized secret findings:", secrets)
+                  blocked = secrets > 0
+                  if families:
+                      counts = evaluate_dependencies(scanner(binary, work, target, "vuln"), target, families)
+                      print("Dependency advisory counts:", json.dumps(counts, sort_keys=True))
+                      blocked |= counts["HIGH"] + counts["CRITICAL"] + counts["UNKNOWN"] > 0
+                  else:
+                      print("Dependency scan: not applicable to declared source profile; other supply-chain checks remain separate")
+                  require(not blocked, "Blocking security findings; private triage required")
+                  print("Scoped security baseline passed; not ASVS conformance or a history/SAST audit")
+          
+          try:
+              main()
+          except GateError as exc:
+              raise SystemExit(str(exc))
+          except Exception:
+              # Do not echo arbitrary filenames, parser data, or subprocess output.
+              raise SystemExit("Security baseline failed: input, scanner or runtime evidence unavailable")
+          PY
