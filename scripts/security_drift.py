@@ -18,7 +18,7 @@ REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 WORKFLOW = re.compile(r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml")
 FIELDS = {"repository", "path", "blob", "workflow_id", "rule_id", "checks",
           "gate", "scanner_ref", "scanner_blob", "local_scanner", "review_pending"}
-PROFILES = {"source", "npm", "composer", "composer-npm"}
+PROFILES = {"source", "npm", "composer", "composer-npm", "pnpm", "npm-pnpm"}
 APP_ID = 15368
 
 

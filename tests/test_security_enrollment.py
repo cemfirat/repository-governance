@@ -44,7 +44,7 @@ def rule(bypass=None, app=15368, strict=True):
 
 class SecurityEnrollmentTest(unittest.TestCase):
     def test_round_trip_and_trigger(self):
-        for profile in ("source", "npm", "composer", "composer-npm"):
+        for profile in ("source", "npm", "composer", "composer-npm", "pnpm", "npm-pnpm"):
             for trigger in ("push", "marker"):
                 for weekly in (False, True):
                     text = render(REF, profile, trigger, weekly)
