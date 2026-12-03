@@ -9,4 +9,8 @@ if [[ "${1:-}" == "--security-drift" ]]; then
   shift
   exec python3 "$root/scripts/security_drift.py" "$@"
 fi
+if [[ "${1:-}" == "--security-action-pins" ]]; then
+  shift
+  exec ruby "$root/scripts/security-action-pins.rb" "$@"
+fi
 exec python3 "$root/scripts/repository_setup.py" "$@"
