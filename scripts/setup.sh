@@ -5,4 +5,8 @@ if [[ "${1:-}" == "--security-audit" ]]; then
   shift
   exec python3 "$root/scripts/security_enrollment.py" "$@"
 fi
+if [[ "${1:-}" == "--security-drift" ]]; then
+  shift
+  exec python3 "$root/scripts/security_drift.py" "$@"
+fi
 exec python3 "$root/scripts/repository_setup.py" "$@"
