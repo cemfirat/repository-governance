@@ -54,7 +54,6 @@ jobs:
           import json
           import os
           from pathlib import Path
-          import shutil
           import subprocess
           import tempfile
           
@@ -102,20 +101,21 @@ jobs:
                   if not record:
                       continue
                   meta, name = record.split(b"\t", 1)
-                  mode, kind, _ = meta.split()
+                  mode, kind, oid = meta.split()
                   require(kind == b"blob" and mode in (b"100644", b"100755"),
                           "Symlink, submodule or nonregular Git entry: manual scope review")
                   rel = Path(os.fsdecode(name))
-                  src = root / rel
-                  require(not rel.is_absolute() and ".." not in rel.parts and
-                          src.resolve().is_relative_to(root) and src.is_file() and not src.is_symlink(),
-                          "Unsafe or missing tracked file")
-                  with src.open("rb") as f:
-                      require(not f.read(128).startswith(b"version https://git-lfs.github.com/spec/v1"),
-                              "Git LFS content not present: manual scope review")
                   dest = target / rel
+                  require(not rel.is_absolute() and ".." not in rel.parts and
+                          dest.resolve().is_relative_to(target),
+                          "Unsafe tracked file path")
+                  # Read the actual committed blob, not checkout-filtered content.
+                  # Copy as data; never execute files from the target.
+                  blob = subprocess.check_output(["git", "cat-file", "blob", oid.decode("ascii")], cwd=root)
+                  require(not blob.startswith(b"version https://git-lfs.github.com/spec/v1"),
+                          "Git LFS content not present: manual scope review")
                   dest.parent.mkdir(parents=True, exist_ok=True)
-                  shutil.copyfile(src, dest)
+                  dest.write_bytes(blob)
                   paths.append(rel.as_posix())
               require(paths, "No tracked files: scope review required")
               return paths
@@ -223,6 +223,27 @@ jobs:
               (fixture / "package-lock.json").write_text(json.dumps(lock))
               counts = evaluate_dependencies(scanner(binary, work, fixture, "vuln"), fixture, {"npm"})
               require(counts["HIGH"] + counts["CRITICAL"] > 0, "Known-vulnerable lockfile fixture failed")
+              # Exercise Composer including a development-only locked dependency,
+              # then scan both lockfiles together. Nothing is installed.
+              (fixture / "composer.json").write_text(json.dumps({
+                  "name": "example/security-smoke",
+                  "require-dev": {"symfony/http-foundation": "2.8.0"}
+              }))
+              (fixture / "composer.lock").write_text(json.dumps({
+                  "packages": [],
+                  "packages-dev": [{"name": "symfony/http-foundation", "version": "v2.8.0", "type": "library"}],
+                  "platform": {}, "platform-dev": {}
+              }))
+              report = scanner(binary, work, fixture, "vuln")
+              combined = evaluate_dependencies(report, fixture, {"npm", "composer"})
+              require(combined["HIGH"] + combined["CRITICAL"] > 0,
+                      "Combined lockfile fixture failed")
+              composer_rows = [r for r in report.get("Results") or []
+                               if str(r.get("Target", "")).removeprefix("./") in
+                               ("composer.lock", str(fixture / "composer.lock"))]
+              require(any(v.get("Severity") in ("HIGH", "CRITICAL")
+                          for row in composer_rows for v in row.get("Vulnerabilities") or []),
+                      "Composer development dependency advisory self-test failed")
               # A missing package inventory must not be interpreted as clean.
               try:
                   evaluate_dependencies({"SchemaVersion": 2, "ArtifactName": "fixture", "Results": []},
@@ -231,7 +252,7 @@ jobs:
                   pass
               else:
                   raise GateError("Missing scanner coverage regression failed")
-              print("Scanner self-tests passed (clean, secret, vulnerable dependency, missing evidence)")
+              print("Scanner self-tests passed (clean, secret, npm, Composer dev, combined, missing evidence)")
           
           def main():
               root = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
