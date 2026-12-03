@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       profile:
-        description: Explicit source, npm, composer or composer-npm profile
+        description: Explicit source, npm, composer, composer-npm, pnpm or npm-pnpm profile
         type: string
         required: true
       self-test:
@@ -56,14 +56,17 @@ jobs:
           from pathlib import Path
           import subprocess
           import tempfile
+          import re
           
           PROFILES = {
               "source": set(), "npm": {"npm"}, "composer": {"composer"},
-              "composer-npm": {"composer", "npm"},
+              "composer-npm": {"composer", "npm"}, "pnpm": {"pnpm"},
+              "npm-pnpm": {"npm", "pnpm"},
           }
           PAIRS = {"npm": ("package.json", "package-lock.json"),
+                   "pnpm": ("package.json", "pnpm-lock.yaml"),
                    "composer": ("composer.json", "composer.lock")}
-          OTHER = {"yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
+          OTHER = {"yarn.lock", "pnpm-workspace.yaml", "bun.lock", "bun.lockb",
                    "pyproject.toml", "Pipfile", "Pipfile.lock", "poetry.lock", "uv.lock",
                    "setup.py", "setup.cfg", "go.mod", "go.sum", "Cargo.toml", "Cargo.lock",
                    "Gemfile", "Gemfile.lock", "pom.xml", "build.gradle", "build.gradle.kts",
@@ -85,14 +88,107 @@ jobs:
                               or n.endswith((".csproj", ".fsproj", ".sbt")) for n in names),
                       "Unsupported dependency manifest: review scope/profile")
               selected = set()
-              for family, pair in PAIRS.items():
-                  found = [p for p in paths if Path(p).name in pair]
-                  if found:
-                      require(set(found) == set(pair),
-                              "Missing root manifest/lock pair or nested workspace: manual review")
-                      selected.add(family)
+              node_names = {"package.json", "package-lock.json", "pnpm-lock.yaml"}
+              found = {p for p in paths if Path(p).name in node_names}
+              if found:
+                  require(found <= node_names and "package.json" in found and len(found) > 1,
+                          "Missing root Node manifest/lock pair or nested workspace: manual review")
+                  selected.update(family for family in ("npm", "pnpm") if PAIRS[family][1] in found)
+              found = {p for p in paths if Path(p).name in PAIRS["composer"]}
+              if found:
+                  require(found == set(PAIRS["composer"]),
+                          "Missing root Composer pair or nested workspace: manual review")
+                  selected.add("composer")
               require(selected == PROFILES[profile], "Profile does not match tracked manifest pairs")
               return selected
+          
+          # Parse scalar YAML data without constructing objects, expanding aliases or
+          # accepting duplicate keys. Ruby Psych is present on the hosted Ubuntu runner.
+          PNPM_YAML = r'''
+          require 'psych'
+          require 'json'
+          def value(node, depth = 0)
+            raise 'unsupported YAML' if depth > 80 || node.tag || node.anchor
+            case node
+            when Psych::Nodes::Scalar then node.value
+            when Psych::Nodes::Sequence then node.children.map { |n| value(n, depth + 1) }
+            when Psych::Nodes::Mapping
+              node.children.each_slice(2).each_with_object({}) do |(k, v), out|
+                raise 'unsupported key' unless k.is_a?(Psych::Nodes::Scalar)
+                key = value(k, depth + 1)
+                raise 'duplicate or merge key' if out.key?(key) || key == '<<'
+                out[key] = value(v, depth + 1)
+              end
+            else raise 'unsupported node'
+            end
+          end
+          s = Psych.parse_stream(STDIN.read)
+          raise 'document count' unless s.children.size == 1
+          puts JSON.generate(value(s.children.first.root))
+          '''
+          
+          PNPM_KEY = re.compile(r"((?:@[a-zA-Z0-9_.-]+/)?[a-zA-Z0-9_.-]+)@"
+                                r"([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)")
+          
+          def pnpm_expected(target):
+              raw = (target / "pnpm-lock.yaml").read_bytes()
+              require(0 < len(raw) <= 16 * 1024 * 1024, "Unsupported pnpm lockfile size")
+              proc = subprocess.run(["ruby", "-e", PNPM_YAML], input=raw, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, check=False, timeout=30)
+              require(proc.returncode == 0, "Unsupported or ambiguous pnpm YAML")
+              lock = json.loads(proc.stdout)
+              require(isinstance(lock, dict) and lock.get("lockfileVersion") == "9.0",
+                      "Only pnpm lockfile v9.0 is supported")
+              require(set(lock) <= {"lockfileVersion", "settings", "importers", "packages", "snapshots"},
+                      "Unsupported pnpm lockfile fields: manual review")
+              importers = lock.get("importers")
+              packages = lock.get("packages")
+              snapshots = lock.get("snapshots")
+              require(isinstance(importers, dict) and set(importers) == {"."}
+                      and isinstance(importers["."], dict) and isinstance(packages, dict)
+                      and isinstance(snapshots, dict), "Only a single root pnpm importer is supported")
+              manifest = json.loads((target / "package.json").read_text())
+              require(isinstance(manifest, dict) and not any(manifest.get(k) for k in
+                      ("workspaces", "peerDependencies", "bundledDependencies", "bundleDependencies", "pnpm")),
+                      "Unsupported pnpm manifest structure: manual review")
+              groups = {"dependencies", "devDependencies", "optionalDependencies"}
+              require(set(importers["."]) <= groups, "Unsupported pnpm importer fields")
+              expected = set()
+              for key, info in packages.items():
+                  match = PNPM_KEY.fullmatch(key)
+                  require(match and isinstance(info, dict) and not any(k in info for k in ("name", "version")),
+                          "Unsupported pnpm package identity")
+                  resolution = info.get("resolution")
+                  require(isinstance(resolution, dict) and set(resolution) == {"integrity"}
+                          and isinstance(resolution["integrity"], str) and resolution["integrity"].startswith(("sha512-", "sha384-", "sha256-", "sha1-")),
+                          "Non-registry or missing pnpm resolution integrity")
+                  expected.add(match.groups())
+              snapshot_pairs = set()
+              for key, info in snapshots.items():
+                  match = PNPM_KEY.fullmatch(key.split("(", 1)[0])
+                  require(match and isinstance(info, dict), "Unsupported pnpm snapshot identity")
+                  snapshot_pairs.add(match.groups())
+              require(snapshot_pairs == expected, "pnpm package/snapshot inventory mismatch")
+              for group in groups:
+                  declared = manifest.get(group, {})
+                  locked = importers["."].get(group, {})
+                  require(isinstance(declared, dict) and isinstance(locked, dict) and set(declared) == set(locked),
+                          "pnpm manifest/importer dependency mismatch")
+                  for name, spec in declared.items():
+                      item = locked[name]
+                      require(isinstance(spec, str) and not any(spec.startswith(prefix) for prefix in
+                              ("file:", "link:", "workspace:", "npm:", "git", "http", "patch:"))
+                              and isinstance(item, dict) and set(item) == {"specifier", "version"}
+                              and item["specifier"] == spec and isinstance(item["version"], str)
+                              and name + "@" + item["version"] in snapshots,
+                              "Unsupported or stale pnpm direct dependency")
+              require(expected, "Empty pnpm package inventory: manual review")
+              return expected
+          
+          def verify_pnpm_report(rows, target):
+              expected = pnpm_expected(target)
+              actual = {(p.get("Name"), p.get("Version")) for row in rows for p in row.get("Packages") or []}
+              require(expected <= actual, "Expected pnpm package/version missing from scanner inventory")
           
           def stage_tracked(root, target):
               raw = subprocess.check_output(["git", "ls-tree", "-r", "-z", "HEAD"], cwd=root)
@@ -150,6 +246,9 @@ jobs:
                           if str(r.get("Target", "")).removeprefix("./") in
                           (lockfile, str(target / lockfile))]
                   require(rows, "Expected lockfile missing from scanner report")
+                  if family == "pnpm":
+                      verify_pnpm_report(rows, target)
+                      continue
                   expected = expected_dependencies(target, family)
                   actual = {p.get("Name") for row in rows for p in row.get("Packages") or []}
                   require(expected <= actual, "Expected locked package missing from scanner inventory")
@@ -253,6 +352,44 @@ jobs:
               else:
                   raise GateError("Missing scanner coverage regression failed")
               print("Scanner self-tests passed (clean, secret, npm, Composer dev, combined, missing evidence)")
+              # Pnpm v9 development dependency plus a second locked version; verify
+              # both the separate advisory result and exact name/version evidence.
+              (fixture / "composer.json").unlink()
+              (fixture / "composer.lock").unlink()
+              manifest = {"name": "security-smoke", "version": "1.0.0", "devDependencies": {"lodash": "4.17.20"}}
+              (fixture / "package.json").write_text(json.dumps(manifest))
+              (fixture / "package-lock.json").unlink()
+              integrity = "sha512-" + "A" * 86 + "=="
+              (fixture / "pnpm-lock.yaml").write_text("\n".join([
+                  "lockfileVersion: '9.0'", "settings:", "  autoInstallPeers: true",
+                  "importers:", "  .:", "    devDependencies:", "      lodash:",
+                  "        specifier: 4.17.20", "        version: 4.17.20",
+                  "packages:", "  lodash@4.17.20:",
+                  "    resolution: {integrity: " + integrity + "}",
+                  "  lodash@4.17.21:", "    resolution: {integrity: " + integrity + "}",
+                  "snapshots:", "  lodash@4.17.20: {}", "  lodash@4.17.21: {}", "",
+              ]))
+              require(select_profile(["package.json", "pnpm-lock.yaml"], "pnpm") == {"pnpm"},
+                      "Pnpm profile fixture failed")
+              report = scanner(binary, work, fixture, "vuln")
+              counts = evaluate_dependencies(report, fixture, {"pnpm"})
+              require(counts["HIGH"] + counts["CRITICAL"] > 0, "Pnpm development dependency advisory self-test failed")
+              (fixture / "package-lock.json").write_text(json.dumps({
+                  "name": "security-smoke", "version": "1.0.0", "lockfileVersion": 3,
+                  "requires": True, "packages": {"": manifest,
+                      "node_modules/lodash": {"version": "4.17.20", "dev": True}}
+              }))
+              require(select_profile(["package.json", "package-lock.json", "pnpm-lock.yaml"], "npm-pnpm") == {"npm", "pnpm"},
+                      "Dual Node lockfile profile fixture failed")
+              report = scanner(binary, work, fixture, "vuln")
+              evaluate_dependencies(report, fixture, {"npm", "pnpm"})
+              for name in ("package-lock.json", "pnpm-lock.yaml"):
+                  rows = [r for r in report.get("Results") or []
+                          if str(r.get("Target", "")).removeprefix("./") in (name, str(fixture / name))]
+                  require(any(v.get("Severity") in ("HIGH", "CRITICAL")
+                              for row in rows for v in row.get("Vulnerabilities") or []),
+                          "Independent dual-lockfile advisory evidence missing")
+              print("Scanner self-tests passed (pnpm v9 dev, multiple versions, npm-pnpm separate inventories)")
           
           def main():
               root = Path(os.environ["GITHUB_WORKSPACE"]).resolve()

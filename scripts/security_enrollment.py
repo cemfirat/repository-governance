@@ -14,7 +14,7 @@ from repository_setup import GitHub, SetupError, REPO_PATTERN, GITHUB_ACTIONS_AP
 
 CENTRAL = "cemfirat/repository-governance"
 CALLER = ".github/workflows/security-baseline.yml"
-PROFILES = ("source", "npm", "composer", "composer-npm")
+PROFILES = ("source", "npm", "composer", "composer-npm", "pnpm", "npm-pnpm")
 TRIGGERS = ("push", "marker")
 CHECK = "Security baseline / Scan source"
 
