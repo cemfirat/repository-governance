@@ -73,3 +73,18 @@ Example schema (synthetic identities only; not a real baseline):
 ```
 
 The audit reads only the listed repositories using authenticated gh API GET requests, pins content reads to observed main, verifies Git blob identities and scanner pin, checks active workflow state, exact required-check contexts and app 15368, strict checks, no bypass, a pull-request rule and exact main target. It rechecks main for concurrent changes. CONFIG_MATCH means recorded configuration matched, not a new scan, independent review, protection against a malicious PR changing its own workflow, full ruleset/hard-guardrail audit, live negative merge test or ASVS conformance. REVIEW_PENDING means the recorded configuration matched but review evidence is explicitly outstanding. DRIFT and UNKNOWN require investigation; no automatic fix, approval or admin write. Exit 0 only for all CONFIG_MATCH, 2 for any other result, 1 for invalid manifest. Repositories absent from the trusted manifest are not audited; continue using the portfolio inventory and standalone enrollment audit for coverage. GitHub API evidence is not an atomic snapshot of all settings.
+
+
+## Direct GitHub Actions reference integrity
+
+Use the read-only local inventory from a reviewed governance checkout:
+
+```bash
+./scripts/setup.sh --security-action-pins --repo /path/to/target --ref FULL_COMMIT_SHA
+```
+
+Requires Git and Ruby 2.7+ with its standard Psych, JSON, Open3 and OptionParser libraries; no additional package download, token, network or target build is required. The initial checker handles SHA-1 Git commits only. Audit an explicitly approved repository and exact commit, not a dirty worktree. It reads the committed blobs of root .github/workflows/*.yml or .yaml and tracked action.yml/action.yaml definitions anywhere in the tree. It examines actual job-level reusable workflow calls and step-level uses references (including composite actions); it does not search arbitrary shell strings. Ambiguous YAML (aliases, explicit tags, duplicate keys), malformed definitions, unsupported Git entries and incomplete parsing fail closed. No auto-rewrite or external code execution.
+
+The report counts direct reference occurrences: SHA (40-character lowercase commit reference), DIGEST (explicit docker:// sha256 digest), LOCAL (tracked same-tree definition or local Dockerfile), MUTABLE (symbolic or short reference/image tag), UNKNOWN (unsupported reference or missing local definition). Exit 0 means no mutable/unknown references in this **direct syntactic scope**, not a full security pass; a repository with no definitions reports zero. Exit 2 requires pinning/triage; exit 1 is unavailable evidence. The report avoids emitting arbitrary uses values. Keep private repository output private.
+
+A syntactically complete SHA/digest does not prove that the commit belongs to the intended upstream release, is uncompromised or still safe. Verify provenance and release compatibility separately before replacing symbolic refs. This does not resolve remote/transitive actions, Docker bases, action inputs installing tools, workflow permissions, injected expressions, advisory status, Git history, local Dockerfiles/JavaScript internals, or runtime/release behavior. A LOCAL result only confirms tracked target presence, not the content of a runtime checkout. Do not equate this check with full CI/CD SAST (e.g. zizmor) or ASVS. Existing central validation runs the offline fixtures and requires this direct pin check on its exact committed source. Each other repo requires separate reviewed adoption; preserve local gates, triggers and publication boundaries. No new required check or scheduled scan is created automatically.
