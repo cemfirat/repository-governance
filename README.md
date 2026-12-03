@@ -98,6 +98,10 @@ Die [Vorlage fuer einen datierten PROJECT-STATUS](templates/PROJECT-STATUS.md) w
 
 Der [Application-Security-Standard](standards/application-security.md) ergänzt Repository-Schutz und Projektführung mit risikobasierten, versionierten OWASP-Anforderungen. Die [Nachweismatrix](templates/SECURITY-VERIFICATION.md) hilft bei der projektspezifischen Adoption. Ein grüner GitHub-Check, ein Scanner oder eine Vorlage allein belegen keine ASVS-Konformität; lokale strengere Sicherheits- und Release-Gates bleiben erhalten.
 
+### Automatisierte Security-Baseline und Enrollment
+
+Die [wiederverwendbare Security-Baseline](blueprints/application-security/README.md) prüft den kontrolliert eingebundenen Quellstand und unterstützte Lockfiles. Die Caller-Erzeugung und read-only Drift-Inventur sind über `./scripts/setup.sh --security-audit render ...` bzw. `./scripts/setup.sh --security-audit audit ...` verfügbar. Der zentrale Workflow ist kein automatischer Rollout; bestehende Check-/Ruleset- und Projektfreigaben bleiben zwingend.
+
 ## Repository layout
 
 - `rulesets/main-protection-hard-guardrails.json`  

@@ -8,12 +8,25 @@ permissions:
   contents: read
 
 jobs:
+  security_baseline:
+    name: Security baseline
+    uses: ./.github/workflows/security-baseline.yml
+    with:
+      profile: source
+      self-test: true
+
   validate:
+    needs: security_baseline
+    if: always()
     name: Validate ruleset templates and script
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
+      - name: Require actual security baseline success
+        if: needs.security_baseline.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Validate JSON syntax
@@ -45,6 +58,9 @@ jobs:
 
       - name: Run WordPress blueprint unit tests
         run: python3 -m unittest discover -s tests -p 'test_wordpress_plugin_*.py' -v
+
+      - name: Test security enrollment policy
+        run: python3 -m unittest discover -s tests -p 'test_security_enrollment.py' -v
 
       - name: Validate handbook wiki source
         run: python3 scripts/validate-wiki-handbook.py
