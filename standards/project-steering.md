@@ -31,6 +31,8 @@ Der Auftraggeber **muss keine Codes prüfen**, keine alten Chats rekonstruieren 
 
 Bei Widersprüchen zuerst Quelle, Gültigkeit und Zeitpunkt vergleichen. Unbekannter Live-Zustand heißt **nicht überprüft**, niemals „sicher nicht vorhanden“. Dokumentierte Historie darf bleiben, aber kein Einstiegstext darf einen **veralteten** Versionsstand als aktuellen ausgeben. Modellgedächtnis und frühere Chats sind Kontext, **keine** primären Betriebsnachweise.
 
+Anwendungssicherheitsanforderungen, risikobasierte Prüfung und projektspezifische Evidenz sind im [Application-Security-Standard](application-security.md) ergänzt. Ein Test- oder CI-Beleg ist nur für seinen geprüften Sicherheitsumfang gültig.
+
 ## 3. Pflichtablauf jeder neuen Arbeit
 
 1. **Vor Beginn** in den privaten Portfolio-Kontext und das genannte Produktrepo einlesen: gültige Entscheidungen, aktuelle Projektstatus-Datei (mit Zeitstempel!), aktuelles Issue, `main`/Default-Head, offene PRs, letzte Releases und relevante Deployment-/CI-Evidenz. Existiert keine Statusdatei, `not documented` festhalten; nie einen Status erfinden.

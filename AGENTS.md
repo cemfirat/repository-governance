@@ -2,6 +2,8 @@
 
 Applies to contributions to this repository. Read `README.md`, `standards/project-steering.md`, the relevant existing Ruleset/WordPress standard, and the current issue before any edit.
 
+For application-security work, also read `standards/application-security.md` and the target repository's stricter security and release contracts; use `templates/SECURITY-VERIFICATION.md` for evidence without creating a competing status source.
+
 This public repository contains **portable standards only**. Do not add private portfolio listings, internal hosts, customer names, secrets, unpublished commercial commitments, or assumed production statuses. The private owner portfolio keeps the full cross-repository inventory.
 
 Preserve the existing hard-guardrails, merge-gates, WordPress blueprint and special-case protections. No PR before **exact-head green branch CI**; after PR opening require independent green PR CI and a final merge-tree readback. Do not perform or infer deployments, legal-contract signatures or Ruleset Admin writes from a documentation task.
