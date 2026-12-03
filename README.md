@@ -94,6 +94,10 @@ Die [Vorlage fuer einen datierten PROJECT-STATUS](templates/PROJECT-STATUS.md) w
 
 **Ausfuehrung:** erst die vorhandenen Produkt- und Repo-Regeln lesen; keine PR vor gruener Branch-CI; unabhängige PR-CI; exakte Tree-Pruefung; separat verifiziertes Release, Deployment und sichtbare Abnahme. Bestehende WordPress-Blueprints und Sonder-Rulesets bleiben unveraendert.
 
+## Gemeinsame Anwendungssicherheit
+
+Der [Application-Security-Standard](standards/application-security.md) ergänzt Repository-Schutz und Projektführung mit risikobasierten, versionierten OWASP-Anforderungen. Die [Nachweismatrix](templates/SECURITY-VERIFICATION.md) hilft bei der projektspezifischen Adoption. Ein grüner GitHub-Check, ein Scanner oder eine Vorlage allein belegen keine ASVS-Konformität; lokale strengere Sicherheits- und Release-Gates bleiben erhalten.
+
 ## Repository layout
 
 - `rulesets/main-protection-hard-guardrails.json`  
