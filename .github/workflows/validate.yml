@@ -59,8 +59,8 @@ jobs:
       - name: Run WordPress blueprint unit tests
         run: python3 -m unittest discover -s tests -p 'test_wordpress_plugin_*.py' -v
 
-      - name: Test security enrollment policy
-        run: python3 -m unittest discover -s tests -p 'test_security_enrollment.py' -v
+      - name: Test security enrollment and drift policy
+        run: python3 -m unittest discover -s tests -p 'test_security_*.py' -v
 
       - name: Validate handbook wiki source
         run: python3 scripts/validate-wiki-handbook.py

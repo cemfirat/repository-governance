@@ -36,3 +36,40 @@ Secret scanning is current tracked snapshot, not Git history, and only recognize
 ## Evidence and maintenance
 
 The central validation workflow calls this reusable workflow on its own source and enables synthetic self-tests: clean and ephemeral private key fixture, known-vulnerable npm and Composer development dependency lockfiles (combined), absent scanner inventory and invalid profiles. Dependency fixtures are generated only in runner scratch space; no real secret or vulnerable dependency is committed/installed. Central test success is not a fleet scan. Add supported stacks and broader scanners only after real fixture and negative gate tests; the existing issue records subsequent rollout phases.
+
+
+## Embedded required-job drift audit
+
+The standalone enrollment audit remains unchanged. For repositories that deliberately embed the scanner as a prerequisite of an existing required job, use the separate read-only command:
+
+```bash
+./scripts/setup.sh --security-drift --manifest /private/path/security-drift.json
+```
+
+Record a reviewed manifest in the **private** portfolio, not in this public repository and not in a target workflow-generated artifact. Each entry binds the exact workflow Git blob (not a branch/commit SHA), active workflow ID, active merge ruleset ID, complete expected GitHub Actions check-name set, required downstream gate name, scanner profile, immutable reviewed scanner commit and scanner Git blob. The complete workflow must already have been reviewed for event coverage, fail-closed dependency and failure step, and proven real branch/PR CI. Do not generate trusted entries from unreviewed current content or automatically refresh a drifted fingerprint. The central repository alone may record its local reusable workflow with local_scanner=true. Preserve a pending independent-review flag until actual evidence exists.
+
+Example schema (synthetic identities only; not a real baseline):
+
+```json
+{
+  "schema": 1,
+  "records": [
+    {
+      "repository": "example/project",
+      "path": ".github/workflows/validate.yml",
+      "blob": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "workflow_id": 123,
+      "rule_id": 456,
+      "checks": ["Existing required CI"],
+      "gate": "Existing required CI",
+      "profile": "source",
+      "scanner_ref": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "scanner_blob": "cccccccccccccccccccccccccccccccccccccccc",
+      "local_scanner": false,
+      "review_pending": false
+    }
+  ]
+}
+```
+
+The audit reads only the listed repositories using authenticated gh API GET requests, pins content reads to observed main, verifies Git blob identities and scanner pin, checks active workflow state, exact required-check contexts and app 15368, strict checks, no bypass, a pull-request rule and exact main target. It rechecks main for concurrent changes. CONFIG_MATCH means recorded configuration matched, not a new scan, independent review, protection against a malicious PR changing its own workflow, full ruleset/hard-guardrail audit, live negative merge test or ASVS conformance. REVIEW_PENDING means the recorded configuration matched but review evidence is explicitly outstanding. DRIFT and UNKNOWN require investigation; no automatic fix, approval or admin write. Exit 0 only for all CONFIG_MATCH, 2 for any other result, 1 for invalid manifest. Repositories absent from the trusted manifest are not audited; continue using the portfolio inventory and standalone enrollment audit for coverage. GitHub API evidence is not an atomic snapshot of all settings.
