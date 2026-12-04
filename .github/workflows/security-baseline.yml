@@ -216,20 +216,33 @@ jobs:
               require(paths, "No tracked files: scope review required")
               return paths
           
+          def package_identity(family, name, version):
+              require(isinstance(name, str) and name and name == name.strip()
+                      and isinstance(version, str) and version and version == version.strip(),
+                      "Invalid or missing package identity")
+              # Composer lockfiles and scanner reports may differ by a conventional v-prefix.
+              if family == "composer" and re.match(r"^[vV][0-9]", version):
+                  version = version[1:]
+              return name, version
+          
+          
           def expected_dependencies(target, family):
               lock = json.loads((target / PAIRS[family][1]).read_text())
               if family == "composer":
                   for key in ("packages", "packages-dev"):
                       require(isinstance(lock.get(key), list), "Invalid Composer lockfile")
-                  return {p["name"] for key in ("packages", "packages-dev") for p in lock[key]}
+                  return {package_identity(family, p.get("name"), p.get("version"))
+                          for key in ("packages", "packages-dev") for p in lock[key]}
               require(lock.get("lockfileVersion") in (2, 3) and isinstance(lock.get("packages"), dict),
                       "Unsupported npm lockfile format")
-              names = set()
+              pairs = set()
               for path, entry in lock["packages"].items():
                   if path.startswith("node_modules/") or "/node_modules/" in path:
+                      require(isinstance(entry, dict), "Invalid npm package entry")
                       if not entry.get("link"):
-                          names.add(entry.get("name") or path.rsplit("node_modules/", 1)[-1])
-              return names
+                          name = entry.get("name") or path.rsplit("node_modules/", 1)[-1]
+                          pairs.add(package_identity(family, name, entry.get("version")))
+              return pairs
           
           def result_count(report, kind):
               require(isinstance(report, dict) and isinstance(report.get("SchemaVersion"), int)
@@ -250,8 +263,9 @@ jobs:
                       verify_pnpm_report(rows, target)
                       continue
                   expected = expected_dependencies(target, family)
-                  actual = {p.get("Name") for row in rows for p in row.get("Packages") or []}
-                  require(expected <= actual, "Expected locked package missing from scanner inventory")
+                  actual = {package_identity(family, p.get("Name"), p.get("Version"))
+                            for row in rows for p in row.get("Packages") or []}
+                  require(expected <= actual, "Expected locked package/version missing from scanner inventory")
               counts = {level: 0 for level in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")}
               for row in report.get("Results") or []:
                   for vuln in row.get("Vulnerabilities") or []:
@@ -314,10 +328,14 @@ jobs:
               require(result_count(scanner(binary, work, fixture, "secret"), "Secrets") > 0,
                       "Secret detection self-test failed")
               (fixture / "key.pem").unlink()
-              manifest = {"name": "security-smoke", "version": "1.0.0", "dependencies": {"lodash": "4.17.20"}}
+              manifest = {"name": "security-smoke", "version": "1.0.0",
+                          "dependencies": {"lodash": "4.17.20", "fixture-parent": "1.0.0"}}
               lock = {"name": "security-smoke", "version": "1.0.0", "lockfileVersion": 3,
                       "requires": True, "packages": {"": manifest,
-                          "node_modules/lodash": {"version": "4.17.20"}}}
+                          "node_modules/lodash": {"version": "4.17.20"},
+                          "node_modules/fixture-parent": {"version": "1.0.0",
+                                                          "dependencies": {"lodash": "4.17.21"}},
+                          "node_modules/fixture-parent/node_modules/lodash": {"version": "4.17.21"}}}
               (fixture / "package.json").write_text(json.dumps(manifest))
               (fixture / "package-lock.json").write_text(json.dumps(lock))
               counts = evaluate_dependencies(scanner(binary, work, fixture, "vuln"), fixture, {"npm"})
