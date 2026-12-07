@@ -14,6 +14,7 @@ import sys
 CENTRAL = "cemfirat/repository-governance"
 SCANNER = ".github/workflows/security-baseline.yml"
 SHA = re.compile(r"[0-9a-f]{40}")
+OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 WORKFLOW = re.compile(r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml")
 FIELDS = {"repository", "path", "blob", "workflow_id", "rule_id", "checks",
@@ -33,6 +34,10 @@ def require(condition, message):
 
 def valid_sha(value):
     return isinstance(value, str) and SHA.fullmatch(value) is not None
+
+
+def valid_object_id(value):
+    return isinstance(value, str) and OBJECT_ID.fullmatch(value) is not None
 
 
 def valid_id(value):
@@ -58,11 +63,13 @@ def parse_manifest(data):
         seen.add(repo.lower())
         require(isinstance(r["path"], str) and WORKFLOW.fullmatch(r["path"])
                 and r["path"] != SCANNER, "Invalid workflow path")
-        require(all(valid_sha(r[k]) for k in ("blob", "scanner_ref", "scanner_blob")), "Invalid Git SHA")
+        require(valid_object_id(r["blob"]) and all(valid_sha(r[k]) for k in ("scanner_ref", "scanner_blob")),
+                "Invalid Git object identity")
         require(valid_id(r["workflow_id"]) and valid_id(r["rule_id"]), "Invalid GitHub IDs")
         require(type(r["review_pending"]) is bool and type(r["local_scanner"]) is bool,
                 "Invalid boolean field")
-        require(not r["local_scanner"] or repo == CENTRAL, "Local scanner only supported in central repository")
+        require(not r["local_scanner"] or repo == CENTRAL and valid_sha(r["blob"]),
+                "Local scanner only supported in SHA-1 central repository")
         require(isinstance(r["profile"], str) and r["profile"] in PROFILES, "Unsupported profile")
         checks = r["checks"]
         require(isinstance(checks, list) and 0 < len(checks) <= 100
@@ -72,17 +79,21 @@ def parse_manifest(data):
     return records
 
 
-def git_blob(data):
-    return hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\0" + data).hexdigest()
+def git_blob(data, object_id_length=40):
+    algorithms = {40: hashlib.sha1, 64: hashlib.sha256}
+    require(object_id_length in algorithms, "Unsupported Git object format")
+    return algorithms[object_id_length](b"blob " + str(len(data)).encode("ascii") + b"\0" + data).hexdigest()
 
 
 def read_blob(get, repo, path, ref):
+    require(valid_object_id(ref), "Invalid Git commit identity")
     result = get(f"repos/{repo}/contents/{path}?ref={ref}")
     require(isinstance(result, dict) and result.get("type") == "file"
             and result.get("path") == path and result.get("encoding") == "base64"
-            and valid_sha(result.get("sha")), "File evidence unavailable")
+            and valid_object_id(result.get("sha")) and len(result["sha"]) == len(ref),
+            "File evidence unavailable or Git object format mismatch")
     raw = base64.b64decode("".join(result["content"].split()), validate=True)
-    require(git_blob(raw) == result["sha"], "Git blob identity mismatch")
+    require(git_blob(raw, len(ref)) == result["sha"], "Git blob identity mismatch")
     return result["sha"], raw.decode("utf-8")
 
 
@@ -118,8 +129,10 @@ def inspect(get, r):
                 and meta.get("disabled") is False and meta.get("default_branch") == "main",
                 "Repository outside recorded scope")
         head = get(f"repos/{repo}/branches/main")["commit"]["sha"]
-        require(valid_sha(head), "Invalid main commit")
+        require(valid_object_id(head), "Invalid main commit")
         row["sha"] = head
+        if len(head) != len(r["blob"]):
+            return dict(row, status="DRIFT", reason="Recorded Git object format differs")
         tree = get(f"repos/{repo}/git/trees/{head}?recursive=1")
         require(tree.get("truncated") is False and isinstance(tree.get("tree"), list), "Incomplete Git tree")
         entries = [e for e in tree["tree"] if e.get("path") == r["path"]]
