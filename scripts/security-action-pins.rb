@@ -9,6 +9,7 @@ require 'psych'
 module SecurityActionPins
   class EvidenceError < StandardError; end
   SHA = /\A[0-9a-f]{40}\z/
+  OBJECT_FORMATS = { 'sha1' => 40, 'sha256' => 64 }.freeze
   WORKFLOW = %r{\A\.github/workflows/[^/]+\.ya?ml\z}
   ACTION = %r{(?:\A|/)action\.ya?ml\z}
   MAX_BYTES = 1_048_576
@@ -109,7 +110,10 @@ module SecurityActionPins
   end
 
   def self.audit(root, ref)
-    need(SHA.match?(ref), 'Require a full SHA-1 Git commit')
+    width = OBJECT_FORMATS[git(root, 'rev-parse', '--show-object-format=storage').strip]
+    need(width, 'Unsupported target Git object format')
+    object_id = /\A[0-9a-f]{#{width}}\z/
+    need(object_id.match?(ref), 'Require a full Git commit in the target object format')
     need(git(root, 'rev-parse', '--verify', "#{ref}^{commit}").strip == ref, 'Commit identity mismatch')
     entries = git(root, 'ls-tree', '-r', '-z', '--full-tree', '-l', ref).split("\0").map do |record|
       metadata, path = record.split("\t", 2)
@@ -120,7 +124,7 @@ module SecurityActionPins
     regular = entries.select { |_, mode, type, _, _| type == 'blob' && %w[100644 100755].include?(mode) }.map(&:first)
     definitions = entries.select { |path, *_| WORKFLOW.match?(path) || ACTION.match?(path) }
     rows = definitions.flat_map do |path, mode, type, oid, size|
-      need(type == 'blob' && %w[100644 100755].include?(mode) && SHA.match?(oid) && size.match?(/\A\d+\z/) && size.to_i <= MAX_BYTES, 'Unsupported definition Git entry')
+      need(type == 'blob' && %w[100644 100755].include?(mode) && object_id.match?(oid) && size.match?(/\A\d+\z/) && size.to_i <= MAX_BYTES, 'Unsupported definition Git entry')
       raw = git(root, 'cat-file', 'blob', oid).force_encoding(Encoding::UTF_8)
       references(path, raw).map do |kind, reference|
         # Do not expose arbitrary strings, expressions or credentials in logs.

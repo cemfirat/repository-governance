@@ -57,7 +57,7 @@ def inspect(gh: GitHub, repo: str, ref: str) -> dict:
     if meta.get("fork") or meta.get("archived") or meta.get("disabled") or meta.get("default_branch") != "main":
         return {"repository": repo, "status": "MANUAL_SCOPE", "reason": "fork, archived, disabled or different default branch"}
     head = gh.get(f"repos/{repo}/branches/main").get("commit", {}).get("sha")
-    if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
+    if not isinstance(head, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", head):
         raise SetupError("Main SHA unavailable")
     tree = gh.get(f"repos/{repo}/git/trees/{head}?recursive=1")
     if tree.get("truncated") is not False or not isinstance(tree.get("tree"), list):
