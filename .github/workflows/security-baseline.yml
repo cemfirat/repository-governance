@@ -301,6 +301,130 @@ jobs:
                   print("Advisory database updated:", updated.isoformat())
               return report
           
+          def verify_multi_root_fixture(report, target, expected):
+              """Strict evidence contract for synthetic npm multi-lock scanner fixtures only.
+          
+              This is not a production profile or a replacement for npm_inventory.
+              Accept exactly one npm language-package row per explicit lockfile.
+              """
+              require(target.is_absolute() and target == target.resolve(), "Invalid fixture root")
+              require(isinstance(expected, dict) and len(expected) >= 2, "Invalid fixture inventory")
+              aliases = {}
+              for lock, pairs in expected.items():
+                  require(isinstance(lock, str) and re.fullmatch(
+                      r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*package-lock\.json", lock)
+                          and isinstance(pairs, set) and pairs, "Invalid fixture lock inventory")
+                  for alias in (lock, "./" + lock, str(target / lock)):
+                      require(alias not in aliases, "Ambiguous fixture lock target")
+                      aliases[alias] = lock
+              require(isinstance(report, dict) and type(report.get("SchemaVersion")) is int
+                      and report["SchemaVersion"] == 2 and report.get("ArtifactType") == "filesystem"
+                      and isinstance(report.get("ArtifactName"), str) and report["ArtifactName"]
+                      and isinstance(report.get("Results"), list), "Invalid fixture scanner report")
+              evidence = {}
+              for row in report["Results"]:
+                  require(isinstance(row, dict) and isinstance(row.get("Target"), str)
+                          and row["Target"] in aliases and row.get("Class") == "lang-pkgs"
+                          and row.get("Type") == "npm", "Unexpected fixture scanner result")
+                  lock = aliases[row["Target"]]
+                  require(lock not in evidence, "Duplicate fixture lock result")
+                  require(isinstance(row.get("Packages"), list), "Missing fixture package inventory")
+                  actual = set()
+                  for package in row["Packages"]:
+                      require(isinstance(package, dict), "Invalid fixture package entry")
+                      actual.add(package_identity("npm", package.get("Name"), package.get("Version")))
+                  # Trivy v0.77.0 resolves the fixture's workspace link into a package
+                  # identity. Allow that exact local member only in the root lock row;
+                  # its optional presence is not external dependency coverage.
+                  local = {("@fixture/client", "1.0.0")} if lock == "package-lock.json" else set()
+                  require(expected[lock] <= actual, "Missing fixture lock package/version evidence")
+                  require(actual <= expected[lock] | local, "Unexpected fixture lock package/version evidence")
+                  vulns = row.get("Vulnerabilities", [])
+                  require(isinstance(vulns, list), "Invalid fixture advisory inventory")
+                  advisories = []
+                  for vuln in vulns:
+                      require(isinstance(vuln, dict), "Invalid fixture advisory entry")
+                      pair = package_identity("npm", vuln.get("PkgName"), vuln.get("InstalledVersion"))
+                      require(pair in actual, "Fixture advisory does not match package inventory")
+                      severity = vuln.get("Severity")
+                      if severity not in ("CRITICAL", "HIGH", "MEDIUM", "LOW"):
+                          severity = "UNKNOWN"
+                      advisories.append((pair, severity))
+                  evidence[lock] = advisories
+              require(evidence.keys() == expected.keys(), "Missing fixture lock result")
+              return evidence
+          
+          
+          def make_multi_root_fixture(target, name, versions):
+              """Generate synthetic lockfile metadata only, never install packages.
+          
+              Root workspace plus two independently locked subprojects. The expected
+              inventories are constructed from the chosen fixture identities, not from
+              scanner output or a scan of installed packages.
+              """
+              root_version, member_version, tools_version = versions
+              main = {"name": "fixture-root", "version": "1.0.0", "workspaces": ["apps/*"],
+                      "devDependencies": {name: root_version}}
+              member = {"name": "@fixture/client", "version": "1.0.0",
+                        "devDependencies": {name: member_version}}
+              tools = {"name": "fixture-tools", "version": "1.0.0",
+                       "devDependencies": {name: tools_version}}
+          
+              def external(version):
+                  return {"version": version, "dev": True,
+                          "resolved": f"https://registry.npmjs.org/{name}/-/{name.rsplit('/', 1)[-1]}-{version}.tgz",
+                          "integrity": "sha512-" + "A" * 86 + "=="}
+          
+              def write_pair(directory, manifest, entries):
+                  directory.mkdir(parents=True, exist_ok=True)
+                  (directory / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+                  lock = {"name": manifest["name"], "version": manifest["version"],
+                          "lockfileVersion": 3, "requires": True, "packages": {"": manifest, **entries}}
+                  (directory / "package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+          
+              write_pair(target, main, {
+                  "apps/client": member,
+                  "node_modules/@fixture/client": {"resolved": "apps/client", "link": True},
+                  "node_modules/" + name: external(root_version),
+                  "apps/client/node_modules/" + name: external(member_version),
+              })
+              write_pair(target / "apps/client", member, {"node_modules/" + name: external(member_version)})
+              write_pair(target / "tools/independent", tools, {"node_modules/" + name: external(tools_version)})
+              return {"package-lock.json": {(name, root_version), (name, member_version)},
+                      "apps/client/package-lock.json": {(name, member_version)},
+                      "tools/independent/package-lock.json": {(name, tools_version)}}
+          
+          
+          def self_test_multi_root(binary, work):
+              # Synthetic unpublished name tests the no-advisory report path, not whether
+              # any real package is safe. SHA-512 strings are fixture metadata only.
+              clean = work / "npm-multi-clean"
+              expected = make_multi_root_fixture(clean, "governance-fixture-no-registry-20261209",
+                                                 ("1.0.0", "2.0.0", "3.0.0"))
+              evidence = verify_multi_root_fixture(scanner(binary, work, clean, "vuln"), clean, expected)
+              require(not any(evidence.values()), "Unexpected clean multi-root fixture advisories")
+              vulnerable = work / "npm-multi-vulnerable"
+              expected = make_multi_root_fixture(vulnerable, "lodash", ("4.17.20", "4.17.19", "4.17.18"))
+              report = scanner(binary, work, vulnerable, "vuln")
+              evidence = verify_multi_root_fixture(report, vulnerable, expected)
+              # Require the known-vulnerable direct dev version in each independent lock.
+              for lock, version in (("package-lock.json", "4.17.20"),
+                                    ("apps/client/package-lock.json", "4.17.19"),
+                                    ("tools/independent/package-lock.json", "4.17.18")):
+                  require(any(pair == ("lodash", version) and level in ("HIGH", "CRITICAL")
+                              for pair, level in evidence[lock]), "Independent multi-root dev advisory evidence missing")
+              # Exercise the actual pinned scanner's error path using an invalid scanner
+              # selector. Its stdout/stderr and raw reports remain private scratch data.
+              try:
+                  scanner(binary, work, vulnerable, "governance-invalid-scanner")
+              except GateError as exc:
+                  require(str(exc) == "Scanner failed or report missing; inspect locally with controlled access",
+                          "Unexpected scanner failure evidence")
+              else:
+                  raise GateError("Scanner failure regression failed")
+              print("Scanner self-tests passed (npm multi-root clean, per-lock versions, independent dev advisories, scanner failure)")
+          
+          
           def self_test(binary, work):
               for paths, profile, expected in [
                   (["README.md"], "source", True),
@@ -408,6 +532,7 @@ jobs:
                               for row in rows for v in row.get("Vulnerabilities") or []),
                           "Independent dual-lockfile advisory evidence missing")
               print("Scanner self-tests passed (pnpm v9 dev, multiple versions, npm-pnpm separate inventories)")
+              self_test_multi_root(binary, work)
           
           def main():
               root = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
