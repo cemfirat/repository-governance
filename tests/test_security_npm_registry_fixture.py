@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import security_npm_registry_fixture as fixture
+from security_npm_report import verify_npm_report
 
 
 class RegistryFixtureTest(unittest.TestCase):
@@ -139,10 +140,11 @@ class RegistryFixtureTest(unittest.TestCase):
         fixture.verify_generated_metadata(target)
 
     def test_orchestration_requires_exact_graph_and_independent_advisories(self):
-        for mode in ("good", "graph-extra", "graph-error", "scan-error", "verify-error", "wrong-advisory"):
+        for mode in ("good", "graph-extra", "local-extra", "graph-error", "scan-error", "report-extra",
+                     "report-advisory", "verify-error", "wrong-advisory", "count-mismatch"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory(dir=self.work) as path:
                 work = Path(path)
-                scanned = []
+                scanned, reports, verified = [], [], []
                 def inventory(target, paths, **kwargs):
                     self.assertEqual(set(paths), set(fixture.MANIFESTS) | set(fixture.EXPECTED))
                     self.assertEqual(kwargs, {"npm_manager": fixture.MANAGER, "standalone_manifests": [fixture.STANDALONE]})
@@ -151,7 +153,10 @@ class RegistryFixtureTest(unittest.TestCase):
                     expected = copy.deepcopy(fixture.EXPECTED)
                     if mode == "graph-extra":
                         expected["package-lock.json"].add(("foreign", "1.0.0"))
-                    return expected
+                    local = copy.deepcopy(fixture.EXPECTED_LOCAL)
+                    if mode == "local-extra":
+                        local["tools/independent/package-lock.json"].add(("foreign", "1.0.0"))
+                    return expected, local
                 def scanner(binary, scanwork, target, kind):
                     scanned.append(kind)
                     self.assertEqual(scanwork, work / "scanner")
@@ -159,25 +164,44 @@ class RegistryFixtureTest(unittest.TestCase):
                     self.assertEqual(kind, "vuln")
                     if mode == "scan-error":
                         raise RuntimeError("untrusted text")
-                    return {"fixture": True}
+                    rows = [{"Target": lock, "Class": "lang-pkgs", "Type": "npm",
+                             "Packages": [{"Name": n, "Version": v}
+                                          for n, v in sorted(pairs | fixture.EXPECTED_LOCAL[lock])],
+                             "Vulnerabilities": [{"VulnerabilityID": "FIXTURE-001", "PkgName": "lodash",
+                                                  "InstalledVersion": fixture.ADVISORIES[lock], "Severity": "HIGH"}]}
+                            for lock, pairs in fixture.EXPECTED.items()]
+                    if mode == "report-extra":
+                        rows[1]["Packages"].append({"Name": "lodash", "Version": "4.17.18"})
+                    if mode == "report-advisory":
+                        rows[2]["Vulnerabilities"][0]["InstalledVersion"] = "4.17.20"
+                    report = {"SchemaVersion": 2, "ArtifactType": "filesystem",
+                              "ArtifactName": str(target), "Results": rows}
+                    reports.append(report)
+                    return report
                 def verify(report, target, expected):
-                    self.assertEqual(report, {"fixture": True})
+                    verified.append(True)
+                    self.assertIs(report, reports[0])
                     self.assertEqual(expected, fixture.EXPECTED)
                     if mode == "verify-error":
                         raise ValueError("untrusted text")
                     evidence = {lock: [(("lodash", version), "HIGH")] for lock, version in fixture.ADVISORIES.items()}
                     if mode == "wrong-advisory":
                         evidence["tools/independent/package-lock.json"] = [(("lodash", "4.17.20"), "HIGH")]
+                    if mode == "count-mismatch":
+                        evidence["package-lock.json"].append((("lodash", "4.17.20"), "LOW"))
                     return evidence
                 with patch.object(fixture.subprocess, "run", side_effect=self.fake_run):
                     if mode == "good":
-                        fixture.run_fixture(work, self.node, self.cli, self.binary, inventory,
+                        fixture.run_fixture(work, self.node, self.cli, self.binary, inventory, verify_npm_report,
                                             {"scanner": scanner, "verify_multi_root_fixture": verify})
                     else:
                         with self.assertRaises(fixture.FixtureError):
-                            fixture.run_fixture(work, self.node, self.cli, self.binary, inventory,
+                            fixture.run_fixture(work, self.node, self.cli, self.binary, inventory, verify_npm_report,
                                                 {"scanner": scanner, "verify_multi_root_fixture": verify})
-                self.assertEqual(scanned, [] if mode in {"graph-extra", "graph-error"} else ["vuln"])
+                early = {"graph-extra", "local-extra", "graph-error"}
+                self.assertEqual(scanned, [] if mode in early else ["vuln"])
+                self.assertEqual(verified, [] if mode in early | {"scan-error", "report-extra", "report-advisory"}
+                                 else [True])
 
     def test_pinned_policy_extraction_never_executes_entrypoint(self):
         path = self.work / ".github/workflows/security-baseline.yml"
