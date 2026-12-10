@@ -120,7 +120,7 @@ class NpmResolutionTest(unittest.TestCase):
         for version in ("1.0.0-beta.1", "1.0.0+build", "01.0.0", "1.0", "1000000000.0.0"):
             with self.subTest(version=version), self.assertRaises(ScopeError):
                 stable_version(version)
-        for spec in ("latest", "workspace:*", "npm:lib@1", "file:../lib", "v1.0.0", "^1.0.0-rc.1",
+        for spec in ("latest", "workspace:*", "npm:lib@1", "file:../lib", "v1.0.0", "^1.0.0-rc..1",
                      "1.x.2", "1 ||", "|| 1", "1 | 2", "", " 1", ">=*", "1 - 2", "=>1", "1\t2"):
             with self.subTest(spec=spec), self.assertRaises(ScopeError):
                 compile_range(spec)

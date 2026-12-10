@@ -1,7 +1,7 @@
 """Dormant strict npm-v3 graph policy, layered over security_npm_scope.
 
 Only trusted code and an immutable regular tracked-blob staging tree. This
-restricted stable-version resolver is not npm Arborist or a package authenticity
+restricted SemVer resolver is not npm Arborist or a package authenticity
 check. Unsupported declarations fail closed; no target config/code is loaded.
 """
 
@@ -13,91 +13,15 @@ from security_npm_scope import (
     require, strict_json, workspace_members,
 )
 
-NUMBER = r"(?:0|[1-9][0-9]{0,8})"
-STABLE = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}\Z")
-TOKEN = re.compile(rf"(\^|~|>=|<=|>|<|=)?({NUMBER}|[xX*])(?:\.({NUMBER}|[xX*]))?(?:\.({NUMBER}|[xX*]))?\Z")
+from security_npm_semver import NUMBER, compile_range, matches, stable_version, version_key
+
 MANAGER = re.compile(rf"npm@(?:10|11)\.{NUMBER}\.{NUMBER}\Z")
 CONFIG = {".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmfile.cjs", "pnpmfile.cjs",
           "pnpm-workspace.yml", "bunfig.toml", ".pnp.cjs", ".pnp.js", ".pnp.loader.mjs"}
 MAX_EDGES = 100000
 
 
-def stable_version(value):
-    require(isinstance(value, str) and STABLE.fullmatch(value), "Unsupported stable npm version")
-    return tuple(map(int, value.split(".")))
-
-
-def increment(version, index):
-    return version[:index] + (version[index] + 1,) + (0,) * (2 - index)
-
-
-def parse_token(token):
-    match = TOKEN.fullmatch(token)
-    require(match is not None, "Unsupported npm range token")
-    op, *parts = match.groups()
-    known = []
-    missing = False
-    for part in parts:
-        if part is None or part in ("x", "X", "*"):
-            missing = True
-        else:
-            require(not missing, "Ambiguous npm wildcard")
-            known.append(int(part))
-    size = len(known)
-    low = tuple(known) + (0,) * (3 - size)
-    if size == 0:
-        require(op in (None, "=", "^", "~"), "Unsupported npm wildcard comparator")
-        return []
-    upper = increment(low, size - 1) if size < 3 else None
-    if op == "^":
-        index = next((i for i, n in enumerate(known) if n), size - 1)
-        return [("ge", low), ("lt", increment(low, index))]
-    if op == "~":
-        return [("ge", low), ("lt", increment(low, min(1, size - 1)))]
-    if op in (None, "="):
-        return [("ge", low), ("lt", upper)] if upper else [("eq", low)]
-    if op == ">=":
-        return [("ge", low)]
-    if op == "<":
-        return [("lt", low)]
-    if op == ">":
-        return [("ge", upper)] if upper else [("gt", low)]
-    return [("lt", upper)] if upper else [("le", low)]
-
-
-def compile_range(spec):
-    """Stable exact, partial, wildcard, caret, tilde, comparator/OR, full hyphen.
-
-    Deliberately excludes tags, aliases, prerelease/build, loose syntax, empty
-    alternatives and ambiguous wildcards. Stable versions only in comparisons.
-    """
-    require(isinstance(spec, str) and 0 < len(spec) <= 256 and spec == spec.strip()
-            and re.fullmatch(r"[0-9xX*.^~<>=| -]+", spec), "Unsupported npm range")
-    branches = spec.split("||")
-    require(len(branches) <= 8, "Too many npm range alternatives")
-    result = []
-    for branch in branches:
-        branch = branch.strip(" ")
-        require(bool(branch), "Empty npm range alternative")
-        if " - " in branch:
-            parts = branch.split(" - ")
-            require(len(parts) == 2, "Unsupported npm hyphen range")
-            lo, hi = map(stable_version, parts)
-            result.append([("ge", lo), ("le", hi)])
-        else:
-            tokens = branch.split()
-            require(0 < len(tokens) <= 16, "Too many npm range comparators")
-            result.append([bound for token in tokens for bound in parse_token(token)])
-    return result
-
-
-def matches(version, ranges):
-    return any(all({"eq": version == bound, "ge": version >= bound, "gt": version > bound,
-                    "le": version <= bound, "lt": version < bound}[op]
-                   for op, bound in branch) for branch in ranges)
-
-
-def check_manager(data, manager, *, root=False):
+def check_manager(data, manager, *, root=False, external=False):
     require(not root or data.get("packageManager") == manager, "Explicit root npm manager required")
     require("packageManager" not in data or data["packageManager"] == manager,
             "Conflicting package manager declaration")
@@ -106,8 +30,13 @@ def check_manager(data, manager, *, root=False):
     # Any Volta declaration is outside this deliberately narrow npm policy.
     require("volta" not in data, "Unsupported Volta toolchain policy")
     engines = data.get("engines", {})
-    require(isinstance(engines, dict) and set(engines) <= {"node", "npm"}
+    # Legacy io.js compatibility metadata on registry entries is not a
+    # project toolchain declaration. Do not select or execute that engine.
+    allowed_engines = {"node", "npm", "iojs"} if external else {"node", "npm"}
+    require(isinstance(engines, dict) and set(engines) <= allowed_engines
             and all(isinstance(v, str) and v for v in engines.values()), "Unsupported engine policy")
+    if "iojs" in engines:
+        compile_range(engines["iojs"])
     if "npm" in engines:
         require(matches(stable_version(manager[4:]), compile_range(engines["npm"])),
                 "Npm manager violates engine constraint")
@@ -115,7 +44,7 @@ def check_manager(data, manager, *, root=False):
 
 def graph(packages, local, manager):
     # The preceding scope pass validates snapshots, links and artifact origin.
-    # Revalidate stable identities, all edges, parents and reachability per lock.
+    # Revalidate SemVer identities, all edges, parents and reachability per lock.
     links, versions, parents, declarations = {}, {}, {}, {}
     for path, entry in packages.items():
         require(len(path) <= 1024 and len(path.split("/")) <= 64, "Npm install path too deep")
@@ -131,8 +60,8 @@ def graph(packages, local, manager):
             if entry.get("link") is True:
                 links[path] = entry["resolved"]
                 continue
-        check_manager(entry, manager)
-        versions[path] = stable_version(entry["version"])
+        check_manager(entry, manager, external=path not in local)
+        versions[path] = version_key(entry["version"])
         require(all(isinstance(entry.get(k, {}), dict) and len(entry.get(k, {})) <= 256
                     for k in GROUPS), "Unsupported dependency group size")
         data = declaration(dict(entry, name=name))
@@ -213,7 +142,7 @@ def strict_npm_inventory(root, paths, *, npm_manager, standalone_manifests):
             "Standalone manifest policy does not match scope")
     for directory, data in manifests.items():
         check_manager(data, npm_manager, root=directory == "")
-        stable_version(data["version"])
+        version_key(data["version"])
     for directory, lock in locks.items():
         require(type(lock["lockfileVersion"]) is int and lock["lockfileVersion"] == 3,
                 "Unsupported exact npm lock version")
