@@ -46,6 +46,8 @@ EXPECTED = {
     "apps/client/package-lock.json": {("lodash", "4.17.19"), ("typescript", "5.8.0-beta")},
     "tools/independent/package-lock.json": {("lodash", "4.17.18")},
 }
+EXPECTED_LOCAL = {lock: {("@fixture/client", "1.0.0")} if lock == "package-lock.json" else set()
+                  for lock in EXPECTED}
 ADVISORIES = {"package-lock.json": "4.17.20", "apps/client/package-lock.json": "4.17.19",
               "tools/independent/package-lock.json": "4.17.18"}
 
@@ -196,25 +198,32 @@ def verify_generated_metadata(target):
                         "Unexpected generated transitive declaration")
 
 
-def run_fixture(work, node, cli, binary, inventory, policy):
+def run_fixture(work, node, cli, binary, inventory, verify_report, policy):
     target, paths = generate_fixture(work, node, cli)
     try:
-        actual = inventory(target, paths, npm_manager=MANAGER, standalone_manifests=[STANDALONE])
+        actual, local = inventory(target, paths, npm_manager=MANAGER, standalone_manifests=[STANDALONE])
     except Exception:
         raise FixtureError("Generated registry fixture failed strict npm inventory") from None
-    require(actual == EXPECTED, "Generated registry fixture identity set changed")
+    require(actual == EXPECTED and local == EXPECTED_LOCAL, "Generated registry fixture identity set changed")
     verify_generated_metadata(target)
     print("Registry fixture graph and exact per-lock identities verified (6/2/1)", flush=True)
     scanwork = work / "scanner"
     scanwork.mkdir()
     try:
         report = policy["scanner"](binary, scanwork, target, "vuln")
+        counts = verify_report(report, target, actual, local)
         evidence = policy["verify_multi_root_fixture"](report, target, EXPECTED)
     except Exception:
         raise FixtureError("Registry fixture scanner or per-lock report evidence failed") from None
     require(all(any(pair == ("lodash", version) and level in ("HIGH", "CRITICAL")
                     for pair, level in evidence[lock]) for lock, version in ADVISORIES.items()),
             "Registry fixture independent dev advisory evidence missing")
+    reference_counts = dict.fromkeys(("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"), 0)
+    for entries in evidence.values():
+        for _, level in entries:
+            reference_counts[level] += 1
+    require(counts == reference_counts, "Strict npm report severity counts differ from fixture evidence")
+    print("Registry fixture strict report identity and severity evidence verified", flush=True)
     print("Registry-generated npm multi-root fixture and real scanner evidence passed", flush=True)
 
 
@@ -225,14 +234,15 @@ def main():
             "Registry fixture checkout does not match event SHA")
     policy = load_scanner_policy(repo)
     sys.path.insert(0, str(repo / "scripts"))
-    from security_npm_resolution import strict_npm_inventory
+    from security_npm_report import strict_npm_report_inventory, verify_npm_report
     node = Path(shutil.which("node") or "/missing-node").resolve()
     cli = node.parent.parent / "lib/node_modules/npm/bin/npm-cli.js"
     binary = Path(os.environ["RUNNER_TEMP"]).resolve() / "governance-registry-trivy/trivy"
     require(node.is_file() and cli.is_file() and binary.is_file(), "Fixture toolchain unavailable")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="governance-registry-fixture-", dir=os.environ["RUNNER_TEMP"]) as tmp:
-        run_fixture(Path(tmp).resolve(), node, cli, binary, strict_npm_inventory, policy)
+        run_fixture(Path(tmp).resolve(), node, cli, binary, strict_npm_report_inventory,
+                    verify_npm_report, policy)
     print("Registry fixture source SHA:", sha, flush=True)
 
 
