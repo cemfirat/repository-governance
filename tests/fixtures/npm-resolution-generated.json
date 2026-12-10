@@ -1,0 +1,125 @@
+{
+  "documents": {
+    "apps/client/package-lock.json": {
+      "lockfileVersion": 3,
+      "name": "@fixture/client",
+      "packages": {
+        "": {
+          "dependencies": {
+            "governance-synthetic-graph-lib": "^2.0.0"
+          },
+          "name": "@fixture/client",
+          "version": "1.0.0"
+        },
+        "node_modules/governance-synthetic-graph-lib": {
+          "integrity": "sha512-OGMW8lwgRSJ60sxSpDGoyYaEDwY5IlxRPTR3ZpVvBoMAO8WYmw3ptJiZZ9YYkFDT6t0/OFl2XmSYoOejD7PS0w==",
+          "resolved": "https://registry.npmjs.org/governance-synthetic-graph-lib/-/governance-synthetic-graph-lib-2.0.0.tgz",
+          "version": "2.0.0"
+        }
+      },
+      "requires": true,
+      "version": "1.0.0"
+    },
+    "apps/client/package.json": {
+      "dependencies": {
+        "governance-synthetic-graph-lib": "^2.0.0"
+      },
+      "name": "@fixture/client",
+      "version": "1.0.0"
+    },
+    "package-lock.json": {
+      "lockfileVersion": 3,
+      "name": "fixture-root",
+      "packages": {
+        "": {
+          "devDependencies": {
+            "governance-synthetic-graph-lib": "^1.0.0",
+            "governance-synthetic-graph-parent": "^1.0.0"
+          },
+          "name": "fixture-root",
+          "optionalDependencies": {
+            "governance-synthetic-graph-opt": "~3.1.0"
+          },
+          "version": "1.0.0",
+          "workspaces": [
+            "apps/*"
+          ]
+        },
+        "apps/client": {
+          "dependencies": {
+            "governance-synthetic-graph-lib": "^2.0.0"
+          },
+          "name": "@fixture/client",
+          "version": "1.0.0"
+        },
+        "apps/client/node_modules/governance-synthetic-graph-lib": {
+          "integrity": "sha512-OGMW8lwgRSJ60sxSpDGoyYaEDwY5IlxRPTR3ZpVvBoMAO8WYmw3ptJiZZ9YYkFDT6t0/OFl2XmSYoOejD7PS0w==",
+          "resolved": "https://registry.npmjs.org/governance-synthetic-graph-lib/-/governance-synthetic-graph-lib-2.0.0.tgz",
+          "version": "2.0.0"
+        },
+        "node_modules/@fixture/client": {
+          "link": true,
+          "resolved": "apps/client"
+        },
+        "node_modules/governance-synthetic-graph-leaf": {
+          "dev": true,
+          "integrity": "sha512-xs8vAF8Qh645DeC+CT7ayymQI1zne2lgdd89newwwmOOjlsqO6OUHAnfEXPS6G+S9Sr2CgnkzoCVInbz6pMVPg==",
+          "resolved": "https://registry.npmjs.org/governance-synthetic-graph-leaf/-/governance-synthetic-graph-leaf-2.1.0.tgz",
+          "version": "2.1.0"
+        },
+        "node_modules/governance-synthetic-graph-lib": {
+          "dev": true,
+          "integrity": "sha512-V9+CVBbO8gmFZLUMxGWIXJnPGZdI109zvdCnSVVGz6vqe+rMKWEDJ0VI3/6fj3uzPeTYv1dRLTt2E6mxfgsNNA==",
+          "resolved": "https://registry.npmjs.org/governance-synthetic-graph-lib/-/governance-synthetic-graph-lib-1.2.0.tgz",
+          "version": "1.2.0"
+        },
+        "node_modules/governance-synthetic-graph-opt": {
+          "integrity": "sha512-+kZYjBQChCXDfR9X61EovNtg7Oh4OC6yPwT8TYLWRSAQUa6IpuPl+Iw5JUGO70O6XsnW3ZlTPQHUYJdwMIRLkw==",
+          "optional": true,
+          "resolved": "https://registry.npmjs.org/governance-synthetic-graph-opt/-/governance-synthetic-graph-opt-3.1.4.tgz",
+          "version": "3.1.4"
+        },
+        "node_modules/governance-synthetic-graph-parent": {
+          "dependencies": {
+            "governance-synthetic-graph-leaf": "^2.0.0"
+          },
+          "dev": true,
+          "integrity": "sha512-odM8yrwnIFwUMPtH2kVO8AE9lUUYpebVM72VP7tiXHL/IfDlpK+x3wzLixaRp/k/VOxnCmCu3x0fVbeGQbrFjg==",
+          "peerDependencies": {
+            "governance-synthetic-graph-lib": "^1.0.0"
+          },
+          "resolved": "https://registry.npmjs.org/governance-synthetic-graph-parent/-/governance-synthetic-graph-parent-1.1.0.tgz",
+          "version": "1.1.0"
+        }
+      },
+      "requires": true,
+      "version": "1.0.0"
+    },
+    "package.json": {
+      "devDependencies": {
+        "governance-synthetic-graph-lib": "^1.0.0",
+        "governance-synthetic-graph-parent": "^1.0.0"
+      },
+      "name": "fixture-root",
+      "optionalDependencies": {
+        "governance-synthetic-graph-opt": "~3.1.0"
+      },
+      "packageManager": "npm@10.9.2",
+      "version": "1.0.0",
+      "workspaces": [
+        "apps/*"
+      ]
+    },
+    "tools/empty/package.json": {
+      "name": "empty",
+      "version": "1.0.0"
+    }
+  },
+  "provenance": {
+    "command": "npm install --package-lock-only --ignore-scripts --no-audit --no-fund --replace-registry-host=never",
+    "metadata_requests": 5,
+    "node": "22.16.0",
+    "npm": "10.9.2",
+    "source": "synthetic loopback packuments; distinct SHA-512 metadata markers, no real tarballs"
+  }
+}
