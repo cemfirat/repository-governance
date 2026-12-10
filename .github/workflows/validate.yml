@@ -15,8 +15,43 @@ jobs:
       profile: source
       self-test: true
 
+  # Central fixture only, deliberately not in the reusable target scanner.
+  npm_registry_fixture:
+    name: npm registry fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.16.0'
+          check-latest: false
+          package-manager-cache: false
+          token: ''
+      - name: Install checksum-pinned fixture scanner
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$RUNNER_TEMP/governance-registry-trivy"
+          mkdir -p "$dest"
+          curl --fail --silent --show-error --location --retry 2 --max-time 180 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
+            --output "$dest/trivy.tar.gz"
+          printf '%s  %s\n' c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 "$dest/trivy.tar.gz" | sha256sum --check
+          tar -xzf "$dest/trivy.tar.gz" -C "$dest" -- trivy
+          "$dest/trivy" --version
+      - name: Generate and verify public npm registry fixture
+        shell: bash
+        run: python3 -I scripts/security_npm_registry_fixture.py
+
   validate:
-    needs: security_baseline
+    needs: [security_baseline, npm_registry_fixture]
     if: always()
     name: Validate ruleset templates and script
     runs-on: ubuntu-latest
@@ -25,6 +60,10 @@ jobs:
     steps:
       - name: Require actual security baseline success
         if: needs.security_baseline.result != 'success'
+        run: exit 1
+
+      - name: Require actual npm registry fixture success
+        if: needs.npm_registry_fixture.result != 'success'
         run: exit 1
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
