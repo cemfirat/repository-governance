@@ -50,8 +50,60 @@ jobs:
         shell: bash
         run: python3 -I scripts/security_npm_registry_fixture.py
 
+  # Real empty-leaf kernel probe in a dedicated disposable GitHub-hosted VM.
+  # The privileged operation is ONLY an explicit transient service delegation;
+  # the reviewed Python probe runs as the non-root runner UID, without caps.
+  cgroup_leaf_probe:
+    name: cgroup v2 empty-leaf probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require disposable GitHub-hosted Linux runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$(id -u)" -ne 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+      - name: Verify actual delegated cgroup leaf and cleanup
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$(id -u)" -ne 0
+          sha="$(git rev-parse HEAD)"
+          test "$sha" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
+          unit=/sys/fs/cgroup/system.slice/governance-cgroup-leaf-probe.service
+          [[ ! -e "$unit" && ! -L "$unit" ]]
+          /usr/bin/sudo -n /usr/bin/systemd-run --system --wait --collect --pipe --quiet \
+            --unit=governance-cgroup-leaf-probe.service --slice=system.slice \
+            --service-type=exec --uid="$(id -u)" --gid="$(id -g)" \
+            --property='Delegate=cpu memory pids' --property=DelegateSubgroup=controller \
+            --property=NoNewPrivileges=yes --property=CapabilityBoundingSet= \
+            --property=AmbientCapabilities= --property=PrivateNetwork=yes \
+            --property=RuntimeMaxSec=45s --property=TimeoutStopSec=5s \
+            --property=MemoryMax=512M --property=TasksMax=64 \
+            --working-directory=/ -- /usr/bin/python3 -I -B \
+            "$GITHUB_WORKSPACE/scripts/security_cgroup_kernel_probe.py" </dev/null
+          for attempt in {1..50}; do
+            [[ ! -e "$unit" && ! -L "$unit" ]] && break
+            sleep 0.1
+          done
+          [[ ! -e "$unit" && ! -L "$unit" ]]
+          test "$(git rev-parse HEAD)" = "$sha"
+          git diff --quiet HEAD --
+          printf 'Cgroup kernel probe source SHA: %s\n' "$sha"
+
   validate:
-    needs: [security_baseline, npm_registry_fixture]
+    needs: [security_baseline, npm_registry_fixture, cgroup_leaf_probe]
     if: always()
     name: Validate ruleset templates and script
     runs-on: ubuntu-latest
@@ -64,6 +116,10 @@ jobs:
 
       - name: Require actual npm registry fixture success
         if: needs.npm_registry_fixture.result != 'success'
+        run: exit 1
+
+      - name: Require actual cgroup leaf probe success
+        if: needs.cgroup_leaf_probe.result != 'success'
         run: exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
