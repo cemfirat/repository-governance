@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: python3 -I scripts/security_npm_registry_fixture.py
 
-  # Real empty-leaf kernel probe in a dedicated disposable GitHub-hosted VM.
+  # Real empty-leaf and fixed gated-child probes in a dedicated disposable GitHub-hosted VM.
   # The privileged operation is ONLY an explicit transient service delegation;
   # the reviewed Python probe runs as the non-root runner UID, without caps.
   cgroup_leaf_probe:
@@ -71,7 +71,7 @@ jobs:
           fetch-depth: 1
           submodules: false
           lfs: false
-      - name: Verify actual delegated cgroup leaf and cleanup
+      - name: Verify actual delegated cgroup leaf, gated child migration and cleanup
         shell: bash
         run: |
           set -euo pipefail
@@ -92,7 +92,7 @@ jobs:
             --property=RuntimeMaxSec=45s --property=TimeoutStopSec=5s \
             --property=MemoryMax=512M --property=TasksMax=64 \
             --working-directory=/ -- /usr/bin/python3 -I -B \
-            "$GITHUB_WORKSPACE/scripts/security_cgroup_kernel_probe.py" </dev/null
+            "$GITHUB_WORKSPACE/scripts/security_cgroup_migration_probe.py" </dev/null
           for attempt in {1..50}; do
             [[ ! -e "$unit" && ! -L "$unit" ]] && break
             sleep 0.1
