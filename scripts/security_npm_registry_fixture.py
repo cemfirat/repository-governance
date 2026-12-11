@@ -1,4 +1,4 @@
-"""Central CI only: generate and scan fixed public-registry lockfile fixtures.
+"""Central CI only: generate and scan fixed npm lockfile fixtures.
 
 Never call this from a reusable target scanner. No target manifests, settings,
 credentials, or package code are used. npm resolves lock metadata only.
@@ -123,10 +123,10 @@ def check_tree(root, documents, locks):
     return sorted(paths)
 
 
-def fixture_snapshot(root):
+def fixture_snapshot(root, documents=MANIFESTS, locks=EXPECTED):
     """Fixed private generated tree consistency, not immutable target staging."""
     snapshot = {}
-    for relative in check_tree(root, MANIFESTS, EXPECTED):
+    for relative in check_tree(root, documents, locks):
         path = root / relative
         info = path.lstat()
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
@@ -253,6 +253,8 @@ def main():
     sys.path.insert(0, str(repo / "scripts"))
     from security_npm_report import strict_npm_report_inventory, verify_npm_report
     from security_npm_fixture_scan import run_fixture_scanner
+    from security_npm_clean_fixture import MANAGER as CLEAN_MANAGER, CleanFixtureError, run_clean_fixture
+    require(CLEAN_MANAGER == MANAGER, "Clean fixture npm manager pin changed")
     policy["scanner"] = run_fixture_scanner
     node = Path(shutil.which("node") or "/missing-node").resolve()
     cli = node.parent.parent / "lib/node_modules/npm/bin/npm-cli.js"
@@ -262,6 +264,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="governance-registry-fixture-", dir=os.environ["RUNNER_TEMP"]) as tmp:
         run_fixture(Path(tmp).resolve(), node, cli, binary, strict_npm_report_inventory,
                     verify_npm_report, policy)
+    with tempfile.TemporaryDirectory(prefix="governance-clean-fixture-", dir=os.environ["RUNNER_TEMP"]) as tmp:
+        try:
+            run_clean_fixture(Path(tmp).resolve(), binary, strict_npm_report_inventory,
+                              verify_npm_report, policy, fixture_snapshot)
+        except CleanFixtureError as exc:
+            raise FixtureError(str(exc)) from None
     print("Registry fixture source SHA:", sha, flush=True)
 
 
