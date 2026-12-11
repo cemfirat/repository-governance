@@ -3,10 +3,13 @@
 An administrator must provision an exclusive, empty, non-root delegated
 parent with cpu/memory/pids enabled for children. This module never modifies
 parent controls, mounts, permissions, membership or other cgroups. No scanner
-launch, process migration or kill is implemented here. A later controller must
-prevent worker access to cgroup controls and escape, attach before executing
-work, enforce lifetime/cumulative CPU, kill/reap the subtree and prove it is
-empty. Disk/output/decoder bounds remain separate. No production cap values.
+launch, process migration or kill is implemented here. The separately reviewed
+central disposable-VM probe may move only its own fixed gated synthetic child
+into the prepared leaf, verify membership before release and reap it before
+exit. A later controller must prevent worker access to cgroup controls and
+escape, attach before executing work, enforce lifetime/cumulative CPU, kill/reap
+the subtree and prove it is empty. Disk/output/decoder bounds remain separate.
+No production cap values.
 """
 
 from contextlib import contextmanager
@@ -35,6 +38,8 @@ DIAGNOSTIC_OPERATIONS = frozenset({
     "check-pid-events", "check-pid-current", "check-cpu-stat", "check-memory-current",
     "check-memory-peak", "open-kill", "check-kill", "close-kill",
     "cleanup-identity", "remove-leaf", "probe-leaf-shape", "probe-leaf-absence",
+    "migration-preflight", "migration-write", "migration-readback",
+    "migration-handoff", "migration-post-reap",
 })
 DIAGNOSTIC_CONTROLS = frozenset({
     "none", "memory.max", "memory.swap.max", "memory.oom.group", "pids.max",
@@ -286,12 +291,15 @@ def verify_leaf(group, expected):
 def prepared_leaf(parent, limits):
     """Prepare/read back an empty leaf and remove it on exit if still empty.
 
-    This is a provisioning-only contract, not a process-containment runner.
+    This is a provisioning helper, not a process-containment runner.
     Caller guarantees exclusive control of nominated parent and ancestors;
-    nobody may move tasks in, change controls, or replace paths. Never pass
-    target-derived paths. Do not launch work in this slice. No host setup is
-    attempted. Unsupported environment or missing kernel interface fails shut.
-    Abrupt termination may leave an empty leaf for administrator cleanup.
+    nobody may change controls or replace paths. Only the separately reviewed
+    fixed synthetic child in the dedicated disposable CI service may be moved
+    in by its trusted controller, verified before release and reaped before
+    leaving the context. No arbitrary workload or target-derived paths.
+    No host setup is attempted. Unsupported environment or missing kernel
+    interface fails shut. Abrupt termination or uncertain cleanup may leave a
+    leaf for administrator inspection; never remove a populated group.
     """
     leaf, identity = None, None
     try:
