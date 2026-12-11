@@ -67,7 +67,8 @@ def blob_id(raw):
 
 def load_scanner_policy(repo):
     # This is the reviewed CENTRAL checkout, not a caller or target tree.
-    # Reuse the exact already-tested scanner wrapper and fixture-only verifier.
+    # Retain exact pinned fixture-policy extraction, including the old wrapper.
+    # The central entrypoint below selects the new bounded scanner explicitly.
     # A change to this pinned baseline requires a deliberate updated review.
     raw = (repo / ".github/workflows/security-baseline.yml").read_bytes()
     require(blob_id(raw) == BASELINE_BLOB, "Registry fixture baseline identity changed")
@@ -120,6 +121,18 @@ def check_tree(root, documents, locks):
     require(all((root / path).read_bytes() == manifest_bytes(data) for path, data in documents.items()),
             "Npm changed a fixed fixture manifest")
     return sorted(paths)
+
+
+def fixture_snapshot(root):
+    """Fixed private generated tree consistency, not immutable target staging."""
+    snapshot = {}
+    for relative in check_tree(root, MANIFESTS, EXPECTED):
+        path = root / relative
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and 0 < info.st_size <= MAX_LOCK, "Invalid registry fixture snapshot entry")
+        snapshot[relative] = (stat.S_IMODE(info.st_mode), hashlib.sha256(path.read_bytes()).digest())
+    return snapshot
 
 
 def npm_environment(work, node):
@@ -200,6 +213,8 @@ def verify_generated_metadata(target):
 
 def run_fixture(work, node, cli, binary, inventory, verify_report, policy):
     target, paths = generate_fixture(work, node, cli)
+    before = fixture_snapshot(target)
+    require(set(paths) == before.keys(), "Registry fixture snapshot paths differ")
     try:
         actual, local = inventory(target, paths, npm_manager=MANAGER, standalone_manifests=[STANDALONE])
     except Exception:
@@ -208,9 +223,11 @@ def run_fixture(work, node, cli, binary, inventory, verify_report, policy):
     verify_generated_metadata(target)
     print("Registry fixture graph and exact per-lock identities verified (6/2/1)", flush=True)
     scanwork = work / "scanner"
-    scanwork.mkdir()
+    require(fixture_snapshot(target) == before, "Registry fixture changed before scanning")
+    scanwork.mkdir(mode=0o700)
     try:
         report = policy["scanner"](binary, scanwork, target, "vuln")
+        require(fixture_snapshot(target) == before, "Registry fixture changed during scanning")
         counts = verify_report(report, target, actual, local)
         evidence = policy["verify_multi_root_fixture"](report, target, EXPECTED)
     except Exception:
@@ -235,6 +252,8 @@ def main():
     policy = load_scanner_policy(repo)
     sys.path.insert(0, str(repo / "scripts"))
     from security_npm_report import strict_npm_report_inventory, verify_npm_report
+    from security_npm_fixture_scan import run_fixture_scanner
+    policy["scanner"] = run_fixture_scanner
     node = Path(shutil.which("node") or "/missing-node").resolve()
     cli = node.parent.parent / "lib/node_modules/npm/bin/npm-cli.js"
     binary = Path(os.environ["RUNNER_TEMP"]).resolve() / "governance-registry-trivy/trivy"
