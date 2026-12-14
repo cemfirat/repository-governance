@@ -169,6 +169,120 @@ membership and permissions before any release, and prove cross-UID
 cleanup and resource enforcement. Context closure does not reap a
 process or prove subtree quiescence.
 
+## 9D3 — proposed manager boundary and mapped identity prerequisite
+
+### Architecture for the first real separated-role lab (not authorization)
+
+Prefer a separately approved disposable, single-purpose Linux VM with
+an independently provisioned and reviewed trusted management component
+outside the workload boundary. This is a proposed architecture, not a
+choice of provider, purchase, existing environment or approved executable.
+Do not expand the existing hosted CI's sudo invocation to execute a
+privileged repository script, repository-built binary or caller-supplied
+configuration. A later manager needs its own reviewed source/build/image
+provenance and an immutable root-owned installation established outside
+the checkout; only independently approved fixed infrastructure code may
+execute with administrative authority. No repository- or target-controlled
+code, configuration, executable, path, environment or request is accepted
+at that boundary. The exact executable, installation, capability set,
+administrative operation allowlist and outer supervisor require separate
+review and environment authorization before any execution. If that model
+cannot be established, stop; no fallback to privileged runner code.
+
+For the initial synthetic lab, constrain the manager and both children to
+one independently authenticated initial user namespace and common trusted
+PID namespace; reject user-namespace remapping. Reserve two exclusive
+non-root UID/GID pairs in the disposable image, independently of the
+worker, distinct from each other, the manager, general runner identities
+and other services. Verify absence of collisions, sessions, unexpected
+groups, reused accounts and accessible credentials. No numeric identities
+chosen by this design; no account or sysctl modifications on an existing
+host. Destroy the isolated instance after the experiment. No production
+data, target code, scanner, external secrets or general execution endpoint.
+
+The manager must be the genuine direct parent and exclusive wait/reap owner
+of both fixed, initially gated synthetic processes. A later design must
+drop each child's privileges before role code executes and prove every D1
+credential predicate. Fixed root-owned input/executable provenance,
+restricted inherited descriptors, environment, filesystem, namespace and
+IPC boundaries, and real cgroup membership are separate prerequisites.
+Allocate a dedicated manager-owned outer cgroup with independently enforced
+deadline/disposal; delegate only the intended management subtree to the
+non-root controller, never to the worker. First lab may use only trusted
+bounded bootstrap code while roles are gated, with exact placement before
+the tested fixed worker action. Do not equate migration with containment of
+bootstrap memory or earlier work. Actual initial placement before any
+untrusted instruction is a later production gate. Sibling transient
+systemd services are not a substitute for this design: they are not the
+manager's direct children for D2a/b, and delegation does not authorize
+pulling an external unit's process across the common ancestor.
+
+Launch both fixed children before opening D2b observation contexts; those
+contexts forbid fork/exec while active. Retain the manager's independently
+owned lifecycle handles through the experiment and cancellation. Bind
+genuine complete status, maps, namespace identity, role readiness and
+membership observations to the intended children, not to worker-supplied
+reports. Verify controller authority and worker lack of authority through
+actual bounded positive and negative checks on exclusively disposable
+resources before declaring success. Do not relax read, mount, signal or
+credential permissions if cross-UID evidence cannot be obtained. Close
+the evidence contexts on failure; they do not cancel or reap. A separately
+reviewed manager cleanup protocol must dispose of the owned children and
+subtree, verify exit/reaping/quiescence and escalate to the independent
+disposable-environment supervisor if any step fails. Never fall back to
+signaling a numeric PID or unrelated service. No general cross-UID kill
+capability is granted to the controller. No authorization to execute this
+architecture or grant privileges follows from this design.
+
+### Dormant mapping evidence checker
+
+In this restricted initial-namespace lab, require independently acquired
+complete uid_map and gid_map bytes for the manager and both roles. Each
+must contain exactly the full identity range, 0 0 4294967295, with only
+horizontal ASCII whitespace around its three canonical fields and a final
+newline; cap each input at 128 bytes. Reject other valid kernel mapping
+layouts as outside this lab's scope, not as necessarily insecure. This
+range excludes the reserved all-ones ID. Matching bytes, even six matching
+maps, cannot authenticate the initial namespace or prove common namespace
+identity: the trusted manager must separately establish the initial
+namespace using trusted boot/image provenance and namespace evidence and
+bind the role reads to the live children under the D2a/b prerequisites.
+A container's PID 1 or a matching map alone is not sufficient.
+
+Require current genuine complete bytes from the kernel overflowuid and
+overflowgid sysctls (canonical decimal 0..65535 plus newline); never
+substitute a default for missing evidence. Reject either independently
+nominated role's UID or GID when it equals the corresponding observed
+overflow ID, even when a D1 status snapshot matches. UIDs and GIDs are
+separate identity domains. Keep D1's distinct non-root roles, four
+credential slots, supplementary group, capability, no-new-privileges and
+process shape checks unchanged; the combined offline predicate calls D1.
+It does not establish real role allocation, exclusivity, manager identity,
+authentic read provenance, namespace membership, policy stability or
+permissions. The trusted manager must obtain all evidence itself with
+complete bounded reads to EOF, independently verify unchanged policy
+including the overflow values through the gate, and fail closed on missing
+or changed evidence. No acquisition, account management, privilege change,
+procfs/cgroup IO, launch or release API is added. Only synthetic tests are
+added to existing automatic discovery.
+
+Before any actual manager execution, independently review exact immutable
+manager/image and fixed operation protocol, verified initial namespace
+and identity allocation, bounded genuine map/status acquisition, isolated
+launch and lifetime ownership, delegated subtree permissions and cleanup,
+and the independent outer deadline/VM disposal. Obtain separate approval
+for the actual environment; do not activate a new service, cloud resource
+or hosted CI privileged path in this slice. Follow with real separated
+credential, access-denial and cross-UID cleanup evidence, then the
+remaining resource-enforcement gates below.
+
+References: [user_namespaces(7)](https://man7.org/linux/man-pages/man7/user_namespaces.7.html)
+(mapping representation, reader namespace and unmapped IDs),
+[Linux cgroup v2 delegation](https://docs.kernel.org/admin-guide/cgroup-v2.html#delegation-containment)
+(common-ancestor access and migration limitations), and
+[Linux v6.16 kernel sysctl implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/stable/linux-stable.git/+/refs/tags/v6.16/kernel/sysctl.c)
+(overflow ID bounds).
+
 ## Further mandatory gates, not implemented here
 
 1. Review the manager/launch and identity lifecycle separately. Prove
