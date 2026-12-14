@@ -9,7 +9,8 @@ from a target or worker, arbitrary path, launch, signal, reap or cgroup IO.
 A snapshot is not a lasting process handle or permission to release work.
 """
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 import os
 import re
 import select
@@ -17,6 +18,8 @@ import signal
 import stat
 import sys
 import threading
+import time
+from typing import Callable
 
 from security_cgroup_identity import (
     IdentityError, MAX_PID, MAX_STATUS, require, status_fields,
@@ -75,6 +78,121 @@ def _check_parent(raw, pid, parent_pid):
             "Synthetic child parent differs")
 
 
+def _check_wait_policy():
+    require(threading.current_thread() is threading.main_thread()
+            and threading.active_count() == 1 and signal.getsignal(signal.SIGCHLD) == signal.SIG_DFL,
+            "Synthetic child requires exclusive wait ownership")
+
+
+def _check_request(pid):
+    require(sys.platform == "linux", "Synthetic process evidence requires Linux")
+    require(type(pid) is int and 0 < pid <= MAX_PID and pid != os.getpid(),
+            "Invalid synthetic child identity")
+    _check_wait_policy()
+
+
+def _read_bound_status(pidfd, pid, parent_pid):
+    _live_child(pidfd)
+    with ExitStack() as stack:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        root = os.open("/proc", flags)
+        stack.callback(os.close, root)
+        require(os.readlink("self", dir_fd=root) == str(parent_pid),
+                "Synthetic procfs PID view differs")
+        device = os.fstat(root).st_dev
+        parent = os.open(str(parent_pid), flags, dir_fd=root)
+        stack.callback(os.close, parent)
+        child = os.open(str(pid), flags, dir_fd=root)
+        stack.callback(os.close, child)
+        require(os.fstat(parent).st_dev == os.fstat(child).st_dev == device,
+                "Synthetic procfs directory differs")
+        _same_namespace_pair(parent, child)
+        raw = _read_status(child, device)
+        _check_parent(raw, pid, parent_pid)
+        _same_namespace_pair(parent, child)
+    _live_child(pidfd)
+    return raw
+
+
+@dataclass(frozen=True)
+class _ChildEvidence:
+    # Copies and aliases share the same closure and invalidation state.
+    snapshot: Callable[[], bytes]
+    assert_live: Callable[[], None]
+
+
+@contextmanager
+def owned_child_evidence(pid, *, deadline_ns):
+    """Keep one private pidfd for a scoped live-child observation window.
+
+    All D2a caller premises apply throughout the context. No fork, exec,
+    descriptor manipulation, competing reaper, reentrant use or change of identity or
+    signal policy is allowed. Only the trusted owner may use the callbacks.
+    The caller nominates a finite absolute monotonic_ns deadline; checks
+    before/after acquisition and each observation reject late evidence.
+    They cannot interrupt kernel I/O or bound context-body execution. The
+    owner must enforce the actual outer deadline and cleanup independently.
+    No public FD, signal, reap, launch, or authority to release work.
+    Any failed observation permanently invalidates the context; aliases
+    cannot be used after failure or exit. A normal exit just closes the FD,
+    not an attestation of liveness, quiescence, or successful work.
+    """
+    _check_request(pid)
+    require(type(deadline_ns) is int and deadline_ns > 0,
+            "Invalid synthetic observation deadline")
+    parent_pid = os.getpid()
+    require(time.monotonic_ns() < deadline_ns, "Synthetic observation deadline expired")
+    try:
+        pidfd = os.pidfd_open(pid, 0)
+    except (OSError, AttributeError, NotImplementedError, ValueError):
+        raise IdentityError("Synthetic process evidence unavailable") from None
+    usable = True
+    observing = False
+
+    def check_context():
+        require(os.getpid() == parent_pid, "Synthetic observation owner differs")
+        _check_wait_policy()
+        require(time.monotonic_ns() < deadline_ns, "Synthetic observation deadline expired")
+
+    def observe(operation):
+        nonlocal usable, observing
+        require(usable, "Synthetic observation context unavailable")
+        if observing:
+            usable = False
+            raise IdentityError("Synthetic observation already active")
+        observing = True
+        completed = False
+        try:
+            check_context()
+            result = operation()
+            check_context()
+            require(usable, "Synthetic observation context unavailable")
+            completed = True
+            return result
+        except (OSError, AttributeError, NotImplementedError, ValueError):
+            raise IdentityError("Synthetic process evidence unavailable") from None
+        finally:
+            observing = False
+            if not completed:
+                usable = False
+
+    def snapshot():
+        return observe(lambda: _read_bound_status(pidfd, pid, parent_pid))
+
+    def assert_live():
+        observe(lambda: _live_child(pidfd))
+
+    try:
+        assert_live()
+        yield _ChildEvidence(snapshot, assert_live)
+    finally:
+        usable = False
+        try:
+            os.close(pidfd)
+        except OSError:
+            raise IdentityError("Synthetic process evidence cleanup failed") from None
+
+
 def read_owned_child_status(pid):
     """Return a bounded complete status snapshot, not an authorization.
 
@@ -88,36 +206,13 @@ def read_owned_child_status(pid):
     before release. Raw status is internal evidence, never a log or artifact.
     Missing interfaces or evidence fail; no fallback.
     """
-    require(sys.platform == "linux", "Synthetic process evidence requires Linux")
-    require(type(pid) is int and 0 < pid <= MAX_PID and pid != os.getpid(),
-            "Invalid synthetic child identity")
-    require(threading.current_thread() is threading.main_thread()
-            and threading.active_count() == 1 and signal.getsignal(signal.SIGCHLD) == signal.SIG_DFL,
-            "Synthetic child requires exclusive wait ownership")
+    _check_request(pid)
     parent_pid = os.getpid()
     try:
         with ExitStack() as stack:
             pidfd = os.pidfd_open(pid, 0)
             stack.callback(os.close, pidfd)
-            _live_child(pidfd)
-            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-            root = os.open("/proc", flags)
-            stack.callback(os.close, root)
-            require(os.readlink("self", dir_fd=root) == str(parent_pid),
-                    "Synthetic procfs PID view differs")
-            device = os.fstat(root).st_dev
-            parent = os.open(str(parent_pid), flags, dir_fd=root)
-            stack.callback(os.close, parent)
-            child = os.open(str(pid), flags, dir_fd=root)
-            stack.callback(os.close, child)
-            require(os.fstat(parent).st_dev == os.fstat(child).st_dev == device,
-                    "Synthetic procfs directory differs")
-            _same_namespace_pair(parent, child)
-            raw = _read_status(child, device)
-            _check_parent(raw, pid, parent_pid)
-            _same_namespace_pair(parent, child)
-            _live_child(pidfd)
-        return raw
+            return _read_bound_status(pidfd, pid, parent_pid)
     except IdentityError:
         raise
     except (OSError, AttributeError, NotImplementedError, ValueError):
