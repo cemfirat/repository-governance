@@ -61,6 +61,58 @@ PID/user namespace and owned live process identity throughout the handoff,
 including PID reuse protection, genuine bounded kernel reads, exact
 membership and cleanup. Never accept worker-supplied status as evidence.
 
+## 9D2a — owned live direct-child evidence acquisition
+
+Add a dormant read-only Linux helper for a trusted caller's already-created,
+fixed synthetic direct child. It must not be used as a general PID inspection
+or launch interface. The caller must exclusively own the child's wait/reap
+lifecycle, have default SIGCHLD without native auto-reap, control and verify
+the genuine procfs mount and common namespaces, and keep the child at a
+stable trusted readiness gate without concurrent identity, signal-policy,
+mount or namespace changes. Do not nominate a PID from worker/target input.
+
+Open a pidfd for the nominated PID. Require a live, waitable child via
+non-reaping waitid(P_PIDFD, WEXITED | WNOHANG | WNOWAIT) and zero poll
+events before and after the read. A stopped child can still satisfy
+liveness. Open fixed /proc with directory/no-follow/close-on-exec flags,
+require its self link to match the caller PID, anchor parent and child
+directories relative to that descriptor, compare device IDs, and compare
+PID and user namespace device/inode pairs before and after the read.
+Read the fixed regular status file on the same device to EOF, including
+an overflow check at 65,536 bytes; require the D1 field grammar, exact
+Pid/Tgid and unique exact PPid matching the caller. Close all owned
+descriptors on success or failure; never reap or signal in the helper.
+Missing or mismatched evidence fails closed with fixed diagnostics, no
+fallback. Raw status remains internal, never emitted to logs or artifacts.
+
+The live interval and exclusive wait ownership, together with the trusted
+procfs PID view, bind the numeric proc directory to the nominated child
+during the observed read. The helper is not a trusted-mount verifier,
+a namespace allocator, an atomic identity/readiness proof, a lifetime
+pidfd lease, or a wall-time bound. Nonblocking flags do not guarantee
+a deadline for kernel I/O. It closes the pidfd before returning and
+cannot guarantee liveness or credential stability afterward. D1 role
+credential predicates still require separate evaluation. The future
+manager must retain process lifecycle ownership through release and
+cleanup, independently check mapped identities, including unmapped or
+overflow IDs, and verify stable readiness, exact membership, actual
+permissions and no inherited authority. No privileges or procfs mount
+policy are changed if evidence is unavailable across UIDs.
+
+Local tests use only fixed same-UID children of the test process and
+synthetic negative fixtures; no privileged manager or cross-UID
+credential change, no target execution, no cgroup IO. Actual namespace
+equality and genuine procfs reads for same-UID children are tested;
+namespace-mismatch and other injected failure cases are not evidence of
+real cross-namespace or cross-UID denial. Existing CI discovers the new
+test methods without any workflow change. Actual role/manager lifecycle,
+cross-UID snapshot access, distinct credential proof and worker denial
+remain separate gates.
+
+References: [pidfd_open(2)](https://man7.org/linux/man-pages/man2/pidfd_open.2.html),
+[waitid(2)](https://man7.org/linux/man-pages/man2/waitid.2.html) and
+[proc_pid_status(5)](https://man7.org/linux/man-pages/man5/proc_pid_status.5.html).
+
 ## Further mandatory gates, not implemented here
 
 1. Review the manager/launch and identity lifecycle separately. Prove
