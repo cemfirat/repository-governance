@@ -113,6 +113,62 @@ References: [pidfd_open(2)](https://man7.org/linux/man-pages/man2/pidfd_open.2.h
 [waitid(2)](https://man7.org/linux/man-pages/man2/waitid.2.html) and
 [proc_pid_status(5)](https://man7.org/linux/man-pages/man5/proc_pid_status.5.html).
 
+## 9D2b — scoped live direct-child observation context
+
+Extend the dormant D2a helper with an explicit context-managed observation
+window. The trusted owner nominates its already-created fixed synthetic
+direct child and a positive integer absolute monotonic_ns deadline. All
+D2a premises apply for the entire context. Do not fork, exec, manipulate
+descriptors, use the context reentrantly, change credentials, namespaces,
+mounts or signal policy, or introduce other threads or competing reapers.
+This is not a general process inspection interface.
+
+Acquire one private close-on-exec pidfd and check live, waitable child
+status without consuming it before yielding the two callbacks, snapshot
+and assert_live. Neither callback exports a descriptor or accepts a
+replacement PID or path. The context retains that same pidfd across all
+observations; every snapshot uses the D2a bounded complete anchored
+procfs read and namespace/parent checks, with liveness checked before and
+after the read, including after closing its temporary procfs descriptors.
+The existing one-shot D2a API uses the same extracted read path and
+still closes its own pidfd before returning. It has not been given a
+deadline or a new caller.
+
+Check the owning process, Python main-thread/default SIGCHLD wait policy
+and monotonic deadline before and after each observation. Reject invalid
+or expired deadlines before acquisition; do not return late evidence,
+including when acquisition or a read finishes after the deadline. These
+are deadline observations, not a hard timer or an interruptible I/O
+guarantee. The caller chooses the deadline, must enforce an independent
+outer deadline and disposal, and must not treat a successful sample or
+normal context exit as a guarantee of continued liveness, readiness,
+identity stability or containment. No production cap values are selected.
+
+Permanently invalidate the context on any unsuccessful observation, even
+if the caller catches its error. Reentrant observation invalidates the
+outer observation even if its inner failure is caught. Callback aliases
+and ordinary copies share the same invalidation state. On context exit
+invalidate before closing the retained pidfd; failed cleanup is an error,
+never retry a numeric FD close. Per-read procfs handles are scoped to
+that read. A failed context may still retain its pidfd until exit; it
+cannot produce more evidence. A caller body exception propagates on
+successful cleanup. No reap, signal, release, migration or launch is
+performed by the helper. No claims of native concurrency or arbitrary
+asynchronous exception safety, nor protection from untrusted Python
+access to internals. This API is for trusted code only.
+
+Tests retain the D2a fixed same-UID direct-child fixtures, verify real
+pidfd reuse, non-reaping waitid, close-on-exec and descriptor cleanup,
+actual child exit during and between observations, and synthetic injected
+deadline, owner/policy, reentrancy, I/O and close failures. Deadline
+injection is not proof of actual hard wall-time enforcement. No live
+separated identities, manager execution, cross-UID reads, cgroup IO or
+effective denial. The manager must still separately retain exclusive
+wait/reap responsibility and verify D1 credentials/mappings, readiness,
+membership and permissions before any release, and prove cross-UID
+cleanup and resource enforcement. Context closure does not reap a
+process or prove subtree quiescence.
+
 ## Further mandatory gates, not implemented here
 
 1. Review the manager/launch and identity lifecycle separately. Prove
