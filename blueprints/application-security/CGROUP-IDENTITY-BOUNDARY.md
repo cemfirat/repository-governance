@@ -283,6 +283,15 @@ References: [user_namespaces(7)](https://man7.org/linux/man-pages/man7/user_name
 [Linux v6.16 kernel sysctl implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/stable/linux-stable.git/+/refs/tags/v6.16/kernel/sysctl.c)
 (overflow ID bounds).
 
+## 9D4 — manager authorization and lifecycle contract
+
+The proposed [manager authorization and lifecycle contract](CGROUP-MANAGER-LIFECYCLE.md)
+refines the D3 trust boundary with a one-run authorization envelope,
+closed operations, explicit lifecycle/failure states and independent
+outer disposal. It is design-only; D1-D3 implementations and all further
+mandatory execution gates remain unchanged. No environment, privileged
+executable or scanner activation is approved by this proposal.
+
 ## Further mandatory gates, not implemented here
 
 1. Review the manager/launch and identity lifecycle separately. Prove
