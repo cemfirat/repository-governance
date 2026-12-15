@@ -454,3 +454,170 @@ The existing security unittest discovery automatically includes these
 tests. No real grant, VM, worker, manager, kernel permission or disposal
 is tested by these fixtures; the complete existing Branch/PR/Main
 verification gates and independent review remain required.
+
+
+## 9D5b. Synthetic lifecycle transcript and sticky-failure classifier
+
+This narrow, dormant implementation adds
+`scripts/security_cgroup_lifecycle.py` and
+`tests/test_security_cgroup_lifecycle.py`. All preceding D4/D5a bytes
+and existing code, fixtures, CI, policy, scanner pins and runtime
+callers remain unchanged. This is an offline finite model, not an
+operational state machine, supervisor, grant ledger or privileged
+manager. It does not execute or authorize any transition.
+
+### Closed synthetic input and output contract
+
+`classify_transcript(events, *, expected_run_id, expected_grant_id)`
+accepts an exact tuple of one through nine exact frozen, slotted
+`Event` dataclass instances (Python 3.10+ for slotted dataclasses).
+All seven fields must exist. There is no candidate JSON decoder,
+dictionary conversion, iterable coercion, implicit default, caller
+supplied prior state or claimed result. Every event has:
+
+| Field | Exact permitted value |
+| --- | --- |
+| schema | Integer 1, not bool |
+| run_id, grant_id | Independently nominated, distinct, nonzero 32-character lowercase hexadecimal strings; both must match on every event |
+| phase, successor | One of the nine D4 nonterminal phases or three D4 terminal states; the source must equal the internally derived current nonterminal phase |
+| outcome | NORMAL, FAILURE, CANCELLED, EXPIRED, TAKEOVER, RELEASE_UNCERTAIN |
+| allocation | NONE, SUSPECTED, KNOWN |
+
+All string fields require exact str (not subclasses), references have
+exact length and grammar, and the closed labels are bounded to 32
+characters before membership tests. No arbitrary foreign-object
+equality, hashing or iteration is required. The caller must own
+stable synthetic facts and independently supply the two expected
+references. Frozen dataclasses and module constants are programming
+conventions, not a sandbox against arbitrary Python execution.
+
+D5a envelope/instance equality, the artifact/role/instance bindings,
+actual evidence acquisition and provenance remain separate mandatory
+gates. D5b compares only the two run/grant reference slots; it does
+not accept or validate D5a records, issue/consume a grant, prove fresh
+observations, authenticate the event source or establish actual
+instance identity. A matching synthetic transcript is repeatable;
+omitting a real-world event from an otherwise matching transcript
+is not something this classifier can detect. Real authenticated,
+complete, ordered event acquisition and durable one-use authority
+must be implemented separately.
+
+### Labelled transition relation
+
+Begin at PLAN with allocation NONE and failure/release/cleanup flags
+false, reconstructed from scratch for each classification.
+The nine normal successors are exactly the D4 section 4 table.
+NORMAL is a synthetic assertion that the corresponding phase's
+mandatory evidence and action were satisfied; it is not that
+evidence. The normal PLAN edge requires NONE; the normal AUTHORIZED
+edge requires KNOWN (the normal boot verification prerequisites are
+assumed for this fixture). All later normal execution phases thus
+have KNOWN allocation history.
+
+Allocation is cumulative knowledge, not the current existence or
+count of resources. NONE means no allocation attempted or known or
+suspected; SUSPECTED includes ambiguous attempts or lost create
+responses; KNOWN means at least one resource was identified (which
+may be partial). It can only stay the same or advance in the order
+NONE, SUSPECTED, KNOWN. Independent confirmation of final
+disposition does not erase the history of allocation. A normal
+disposal edge may follow failed allocation even if the supervisor's
+synthetic reconciliation established that there was nothing to
+destroy.
+
+FAILURE, CANCELLED and EXPIRED each latch failure and take the D4
+failure edge, subject to the following conservative refinements.
+TAKEOVER latches failure and jumps directly to DISPOSAL_PENDING from
+AUTHORIZED, BOOT_VERIFIED, RESOURCES_BOUND, GATED, PLACED,
+PROBE_RELEASED or CLEANUP, provided allocation is at least SUSPECTED.
+RELEASE_UNCERTAIN is permitted only from PLACED to CLEANUP and
+also latches failure. It does not assert that a real release was
+prevented or that it occurred. A failed cleanup uses a failure
+label rather than a normal cleanup edge, even though the successor
+is the same. Missing disposal evidence is never a normal edge.
+
+Two refinements preserve the D4 prose boundaries in cases not
+distinguished in the original 55-path abstraction:
+
+- In PLAN, a generic failure/cancellation/expiry leads to REJECTED
+  only with allocation NONE. With SUSPECTED or KNOWN it instead
+  leads directly to DISPOSAL_PENDING, just as a takeover in PLAN
+  with possible allocation does. A normal PLAN edge with suspected
+  or known allocation is invalid. No authorization can be derived
+  from an unexpected allocation.
+- In DISPOSAL_PENDING, a failure/cancellation/expiry may terminate
+  at DISPOSAL_UNCONFIRMED (no independent confirmation), or at
+  DISPOSED (synthetic independent disposition confirmation with
+  failure already latched by that event). This explicitly models
+  the failure of a run during disposal even when disposal itself
+  is confirmed. It never turns the run into success.
+
+The classifier checks every ordered source/target pair, enforces
+the sticky failure flag, permits the single normal PROBE_RELEASED
+edge only from PLACED without failure or prior release, and records
+normal CLEANUP completion. After any non-NORMAL label, only cleanup
+and disposal progression can occur. No edge may go backwards,
+skip normal prerequisites for a success path, retry a release, or
+follow a terminal state. In particular late confirmation after an
+unconfirmed terminal disposition cannot change that transcript;
+actual external incident reconciliation remains necessary and is
+outside this model.
+
+The complete transcript must reach exactly one terminal state.
+Only the following derived fixed strings can be returned:
+
+| Synthetic classification | Condition |
+| --- | --- |
+| SYNTHETIC_PASS_PATH | DISPOSED after the single complete normal sequence, including normal release, normal cleanup and KNOWN allocation history; no failure ever latched |
+| SYNTHETIC_FAILED_DISPOSED | DISPOSED with a latched failure, including takeover or late failure during disposal |
+| SYNTHETIC_DISPOSAL_UNCONFIRMED | DISPOSAL_UNCONFIRMED with failure latched |
+| SYNTHETIC_REJECTED | REJECTED on the pre-allocation failure edge only |
+
+The first result is a passing path of the abstract model, not a
+real lifecycle PASS, release permission, or proof of disposal.
+Malformed, excessive, wrongly bound, incomplete or disallowed
+transcripts raise LifecycleError using only fixed diagnostics:
+Invalid synthetic lifecycle expectation, Invalid synthetic lifecycle
+transcript, or Incomplete synthetic lifecycle transcript. No raw
+values are interpolated. No result or actual resource disposition
+is inferred from an exception. All state is local to the function;
+a failure cannot be cleared within one transcript, but persistent
+failure latching across rewritten transcripts, sessions or restarts
+is deliberately not implemented. Terminal states forbid additional
+events within that transcript, not subsequent calls to this pure
+classifier.
+
+### Focused offline verification and remaining boundary
+
+Tests use a separate literal D4 table and a separate labelled edge
+relation. The 55 original terminal paths are individually classified
+(1 passing path, 26 failed-disposed, 27 unconfirmed, 1 rejected).
+The refined relation including allocation history, distinct failure
+labels and both conservative refinements has 1,725 complete terminal
+paths, all executed in the fixture (1 passing path, 983 failed-disposed,
+738 unconfirmed, 3 rejected). These counts describe the finite
+synthetic grammar, not real system outcomes or a probability model.
+For 15 reachable nonterminal combinations of phase, allocation and
+failure latch, the matrix exercises all 12 target states, six labels
+and three allocation values: 3,240 combinations, 133 allowed
+and 3,107 rejected. Invalid edges must fail as invalid, not merely
+as incomplete transcripts. Allowed edges are completed with a
+reference suffix; all refined complete paths are also tested.
+Additional fixtures cover wrong sources and ordering, partial
+allocation and knowledge downgrade, cancellation/expiry, uncertain
+release, takeover, cleanup failure, late/terminal events, reference
+mismatches, malformed/missing fields, exact types and size bounds,
+fixed diagnostics and stateless repeatability.
+
+The existing security unittest discovery automatically includes
+these tests. No clock, persistent ledger, real cancellation race,
+external process, file/network read, privileged interface, VM,
+role credential change, release or disposition operation is in
+this module. Real authenticated and immutable evidence/approval
+binding (including D5a), durable atomic grant consumption and failure
+recording, actual deadline enforcement, crash/restart and ordered
+handoff/cancellation races remain distinct separately reviewed
+gates. Independent disposal and actual separated-role enforcement
+must still be proven on an explicitly authorized disposable
+environment. Scanner integration and downstream adoption remain
+separate. No operational authority follows from this classifier.
