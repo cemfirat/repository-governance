@@ -348,3 +348,109 @@ follows from accepting this document. The next implementation slice must
 select an exact narrow offline evidence/transition contract or a
 separately reviewed infrastructure design, without treating this proposal
 as authorization to execute it.
+
+## 9D5a. Synthetic envelope and instance-binding equality predicate
+
+This narrow implementation adds `scripts/security_cgroup_envelope.py`
+and `tests/test_security_cgroup_envelope.py`. The D4 design above remains
+unchanged. These are dormant offline fixtures, not a manager or an
+operational authorization protocol. No existing caller, profile,
+workflow, protected rule, scanner pin or deployment is changed.
+
+### Closed version 1 grammar
+
+A trusted caller independently nominates an `ExpectedEnvelope` (exact
+frozen dataclass type) with an `ArtifactDigests` record and two
+`RoleReservation` records. The candidate input is never the source of
+these expectations. Expected values are validated before constructing a
+canonical byte string. Frozen dataclasses are a programming convention,
+not a trust boundary against arbitrary Python execution; the caller
+must retain ownership of stable, independently obtained expectations.
+
+The top-level object contains exactly these members:
+
+| Member | Required value |
+| --- | --- |
+| schema | Integer 1 |
+| purpose | String synthetic-two-role-denial |
+| kind | String envelope (before allocation) or instance-binding (separate later evidence) |
+| run_id, grant_id, review_id, owner_approval_id | Four distinct, nonzero 32-character lowercase hexadecimal synthetic reference strings |
+| artifacts | Object containing exactly supervisor, image, manager, bootstrap, controller, worker, boot_policy, run_policy, each a nonzero 64-character lowercase hexadecimal nominated digest |
+| roles | Object containing exactly controller and worker, each an object containing exactly uid and gid |
+| instance_id | Present only for kind instance-binding; nonzero 32-character lowercase hexadecimal synthetic reference |
+
+Each role UID and GID is an integer in the inclusive range 1 through
+4294967294, excluding root and the all-ones value. Booleans are not
+integers for this contract. The two UIDs must differ, as must the two
+GIDs; the UID and GID domains remain separate. This does not allocate
+identities or establish availability, live credentials, initial namespace
+membership, overflow-ID exclusion or collision avoidance against the
+manager and other processes. D1-D3 and the later actual environment
+proofs remain mandatory. Artifact digests identify nominated artifacts
+or reviewed bundles/policies; they do not prove their existence,
+provenance, loaded content, dependencies, boot state or authenticity.
+
+### Exact representation and predicate
+
+Both candidate records must have exact type bytes, be nonempty and
+contain at most 4096 bytes each. The sole accepted representation is
+ASCII JSON with keys sorted lexicographically at every object level,
+double-quoted keys and strings, compact comma/colon separators without
+spaces, decimal integers in their normal unsigned representation, no
+BOM, whitespace, newline, trailing data, duplicate keys, alternate
+escaping or alternative numeric representation. There are no arrays,
+optional members, floats or nulls in the grammar. The ASCII JSON object
+is also valid UTF-8. This conservative format intentionally does not
+accept other semantically equivalent JSON representations.
+
+The module builds the unique expected representation using standard
+library json.dumps with sort_keys=True, separators=(",", ":"),
+ensure_ascii=True and allow_nan=False. It serializes only bounded,
+validated expectation values, checks the resulting size and compares
+the candidate bytes exactly. It does not decode, parse, normalize or
+reserialize the candidate. Missing, extra or duplicated members,
+incorrect types, invalid values, unknown schema/purpose/kind,
+cross-role or cross-run substitutions, and all noncanonical forms
+therefore fail closed without a general-purpose candidate JSON parser.
+
+`verify_envelope(raw, *, expected)` checks the pre-allocation record
+only. No instance identity may appear in that record.
+`verify_evidence_binding(envelope, binding, *, expected,
+expected_instance_id)` requires both canonical records to match the
+same independent expectation and the later binding record to contain
+the independently nominated instance reference. In a future real
+implementation that reference must come from the trusted supervisor's
+control-plane evidence, never from the guest. The current module
+does not acquire or authenticate it.
+
+Both functions return None on equality or raise EnvelopeError with
+one of three fixed diagnostics (invalid synthetic expectation,
+invalid record size/type, record differs); no submitted values are
+emitted. These are nonsecret synthetic identities, not authentication
+credentials. The module has no file/network operations, clock, process
+launch, actual grant issuer, grant consumption, persistent state,
+resource allocation, privileged interface or lifecycle authority.
+
+**Equality is not authorization.** Repeating the same matching records
+intentionally produces the same result. Distinct reference strings do
+not prove independent approval actors or fresh grants; matching digests
+do not establish provenance. Real authenticated approval, durable atomic
+one-use consumption across restarts, expiry, cancellation and replay
+prevention, independently established instance identity, ordered phase
+transitions, sticky failure and independent disposal are separate gates.
+No release decision, lifecycle PASS or operational acceptance may be
+derived from this predicate alone.
+
+### Verification boundary
+
+The synthetic fixtures exercise the canonical positive case, every
+member's absence or incorrect type, extra and duplicate members at
+every object level, changed scalar bindings, invalid expectation types,
+reference and role collisions, digest/ID grammar, same-domain role
+uniqueness, exact size/type limits, noncanonical and trailing bytes,
+instance/kind boundaries and redacted errors. They explicitly reject
+matching malformed expectations and demonstrate stateless repeatability.
+The existing security unittest discovery automatically includes these
+tests. No real grant, VM, worker, manager, kernel permission or disposal
+is tested by these fixtures; the complete existing Branch/PR/Main
+verification gates and independent review remain required.
