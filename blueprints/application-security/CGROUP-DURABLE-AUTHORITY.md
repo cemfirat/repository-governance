@@ -591,3 +591,12 @@ No actual database, engine, keys, provider, account, server cost,
 manager implementation, scanner activation, profile change, downstream
 pin, protection write, release or deployment is selected or authorized
 by accepting D5c.
+
+
+## 9D5d. Synthetic local persistence implementation
+
+The separate [local persistence lab](CGROUP-PERSISTENCE-LAB.md) records
+the candidate storage configuration, synthetic authority boundary,
+transaction/recovery tests and remaining operational gates. Its exact
+acceptance status and evidence are maintained in Issue #56. This link
+does not change the D5c contract or authorize operational use.
