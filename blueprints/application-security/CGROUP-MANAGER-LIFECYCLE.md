@@ -621,3 +621,13 @@ gates. Independent disposal and actual separated-role enforcement
 must still be proven on an explicitly authorized disposable
 environment. Scanner integration and downstream adoption remain
 separate. No operational authority follows from this classifier.
+
+
+## 9D5c. Durable authorization and evidence-state contract
+
+The separate [durable authority contract](CGROUP-DURABLE-AUTHORITY.md)
+refines the supervisor-owned persistence, one-use grant, evidence
+admission, external-effect and final-result boundaries of D4-D5b.
+It is design-only, not an implemented ledger or authority to execute.
+No existing predicate, phase relation, workflow, scanner, role or
+environment is changed by this addition.
