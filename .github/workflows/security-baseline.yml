@@ -326,28 +326,41 @@ jobs:
                   "security_npm_semver.py": "cf67ec13bbc73263f104e32d7216d976fe4978acd8b56fba2401afb4d1c9bd99",
                   "security_npm_report.py": "823c18bae49c48408bb6af0f95aef39e182d315aa16ef4a225a3f7cdc3a3a509",
               }
-              for name, digest in trusted_policy.items():
-                  source = scripts / name
-                  require(source.is_file() and not source.is_symlink()
-                          and source.stat().st_size <= 262144
-                          and hashlib.sha256(source.read_bytes()).hexdigest() == digest,
-                          "Trusted npm inventory policy does not match workflow pin")
-              sys.path.insert(0, str(scripts))
-              try:
-                  from security_npm_report import strict_npm_report_inventory, verify_npm_report
-                  from security_npm_scope import ScopeError, strict_json
-                  manager = strict_json(target, "package.json").get("packageManager")
-                  external, local = strict_npm_report_inventory(
-                      target, paths, npm_manager=manager, standalone_manifests=[]
-                  )
-                  require(len(external) > 1 or bool(local.get("package-lock.json")),
-                          "npm-multi requires workspace membership or multiple lock roots")
-                  return verify_npm_report(report, target, external, local)
-              except ScopeError as exc:
-                  raise GateError(str(exc)) from exc
-              finally:
-                  if sys.path and sys.path[0] == str(scripts):
-                      sys.path.pop(0)
+              module_names = tuple(name[:-3] for name in trusted_policy)
+              with tempfile.TemporaryDirectory(prefix="governance-npm-policy-") as isolated:
+                  staged = Path(isolated)
+                  for name, digest in trusted_policy.items():
+                      source = scripts / name
+                      require(source.is_file() and not source.is_symlink()
+                              and source.stat().st_size <= 262144,
+                              "Trusted npm inventory policy unavailable")
+                      raw = source.read_bytes()
+                      require(hashlib.sha256(raw).hexdigest() == digest,
+                              "Trusted npm inventory policy does not match workflow pin")
+                      # Import only verified source; never trust checkout bytecode caches.
+                      (staged / name).write_bytes(raw)
+                  previous_modules = {
+                      name: sys.modules.pop(name) for name in module_names if name in sys.modules
+                  }
+                  sys.path.insert(0, str(staged))
+                  try:
+                      from security_npm_report import strict_npm_report_inventory, verify_npm_report
+                      from security_npm_scope import ScopeError, strict_json
+                      manager = strict_json(target, "package.json").get("packageManager")
+                      external, local = strict_npm_report_inventory(
+                          target, paths, npm_manager=manager, standalone_manifests=[]
+                      )
+                      require(len(external) > 1 or bool(local.get("package-lock.json")),
+                              "npm-multi requires workspace membership or multiple lock roots")
+                      return verify_npm_report(report, target, external, local)
+                  except ScopeError as exc:
+                      raise GateError(str(exc)) from exc
+                  finally:
+                      sys.path.remove(str(staged))
+                      sys.path_importer_cache.pop(str(staged), None)
+                      for name in module_names:
+                          sys.modules.pop(name, None)
+                      sys.modules.update(previous_modules)
           
           def scanner(binary, work, target, kind):
               output = work / (kind + "-report.json")
