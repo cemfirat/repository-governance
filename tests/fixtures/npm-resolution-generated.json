@@ -119,7 +119,7 @@
     "command": "npm install --package-lock-only --ignore-scripts --no-audit --no-fund --replace-registry-host=never",
     "metadata_requests": 5,
     "node": "22.16.0",
-    "npm": "10.9.2",
+    "npm":"10.9.2",
     "source": "synthetic loopback packuments; distinct SHA-512 metadata markers, no real tarballs"
   }
 }
