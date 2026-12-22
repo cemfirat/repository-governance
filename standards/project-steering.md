@@ -48,6 +48,8 @@ Anwendungssicherheitsanforderungen, risikobasierte Prüfung und projektspezifisc
 
 Jedes aktive **erstparteiliche** Projekt muss einen **eindeutigen, datierten Status-Einstieg** besitzen, z.B. `docs/PROJECT-STATUS.md` oder eine vorhandene gleichwertige Datei. Die [Vorlage](../templates/PROJECT-STATUS.md) ist ein Hilfsmittel, **keine zweite parallele Wahrheit**.
 
+Der quellneutrale [`validate-project-status.py`](../scripts/validate-project-status.py) kann die Pflichtabschnitte und getrennten Evidenzfelder statisch pruefen. Ein erfolgreicher Lauf bestaetigt ausschliesslich die Dokumentstruktur; er verifiziert weder Quellstand/CI noch Live-Deployments, Installationen oder fachliche Abnahmen.
+
 Der Status nennt:
 - Projekt-/Produktziel sowie aktuelle verbindliche Entscheidung/Issue;
 - erfassten Default-Branch/SHA und den tatsächlichen Prüfzeitpunkt;

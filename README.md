@@ -92,6 +92,8 @@ Der [projektuebergreifende Arbeitsstandard](standards/project-steering.md) legt 
 
 Die [Vorlage fuer einen datierten PROJECT-STATUS](templates/PROJECT-STATUS.md) wird nur nach Pruefung der strengeren projektspezifischen Regeln eingesetzt. Die vollstaendige Inventur aller eigenen Repositories wird **nicht** in diesem oeffentlichen Governance-Repository gespeichert, sondern im privaten Projektportfolio des Owners. Forks und fremde Upstream-Projekte bleiben Referenzen; keine automatische Dateiaenderung in allen Repos.
 
+Ein Statusdokument laesst sich mit `python3 scripts/validate-project-status.py docs/PROJECT-STATUS.md` auf Pflichtabschnitte und getrennte Evidenzfelder pruefen. Der Check ist quellneutral und strukturell: Er verifiziert weder Commits/CI noch Deployments, Installationen oder Abnahmen.
+
 **Ausfuehrung:** erst die vorhandenen Produkt- und Repo-Regeln lesen; keine PR vor gruener Branch-CI; unabhängige PR-CI; exakte Tree-Pruefung; separat verifiziertes Release, Deployment und sichtbare Abnahme. Bestehende WordPress-Blueprints und Sonder-Rulesets bleiben unveraendert.
 
 ## Gemeinsame Anwendungssicherheit
