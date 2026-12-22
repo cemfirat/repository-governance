@@ -81,6 +81,8 @@ Target commit and workflow blob identities may use either full SHA-1 (40 lowerca
 
 The audit reads only the listed repositories using authenticated gh API GET requests, pins content reads to observed main, verifies Git blob identities and scanner pin, checks active workflow state, exact required-check contexts and app 15368, strict checks, no bypass, a pull-request rule and exact main target. It rechecks main for concurrent changes. CONFIG_MATCH means recorded configuration matched, not a new scan, independent review, protection against a malicious PR changing its own workflow, full ruleset/hard-guardrail audit, live negative merge test or ASVS conformance. REVIEW_PENDING means the recorded configuration matched but review evidence is explicitly outstanding. DRIFT and UNKNOWN require investigation; no automatic fix, approval or admin write. Exit 0 only for all CONFIG_MATCH, 2 for any other result, 1 for invalid manifest. Repositories absent from the trusted manifest are not audited; continue using the portfolio inventory and standalone enrollment audit for coverage. GitHub API evidence is not an atomic snapshot of all settings.
 
+The standalone enrollment audit similarly binds canonical caller bytes to the regular-file Git blob in the observed `main` tree and rechecks `main` after its readback; incomplete or changing evidence is `UNKNOWN`, never a clean enrollment.
+
 
 ## Direct GitHub Actions reference integrity
 
