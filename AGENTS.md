@@ -1,6 +1,6 @@
 # Governance agent instructions
 
-Applies to contributions to this repository. Read `README.md`, `standards/project-steering.md`, the relevant existing Ruleset/WordPress standard, and the current issue before any edit.
+Applies to contributions to this repository. Read `README.md` including the [dated governance status](README.md#projektstand), `standards/project-steering.md`, the relevant existing Ruleset/WordPress standard, and the current issue before any edit. Reconcile that snapshot with current evidence; maintain it in place, not in a second tracker.
 
 For application-security work, also read `standards/application-security.md` and the target repository's stricter security and release contracts; use `templates/SECURITY-VERIFICATION.md` for evidence without creating a competing status source.
 

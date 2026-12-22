@@ -4,44 +4,17 @@ The fleet layer tracks which WordPress plugin repositories should follow which b
 
 ## Inventory
 
-The canonical inventory is [`inventory.json`](inventory.json).
-
-It records only fleet-level intent:
-
-- repository
-- default branch
-- desired blueprint profile
-- rollout state
-
-It does not contain credentials, release secrets, or inferred plugin configuration.
-
-Current profiles:
-
-- `simple`: Doctype Inserter, At Head Tag, Widget Custom CSS Classes
-- `application`: CCF Sites & Ads WordPress Connector, WordPress Calendar Booking, WordPress Project Management
-
-The current inventory has five enrolled repositories. `wordpress-project-management` is intentionally `paused` until its license and distribution model are explicitly decided. The inventory file is authoritative for rollout state.
+Read the target blueprint version (`target_blueprint_version`) and each repository's `default_branch`, `desired_profile` and `rollout` from [`inventory.json`](inventory.json) at the revision under review. Count only entries marked `enrolled` when reporting enrollment. This records intent, not proof of the actual manifest, installation or release. Do not store credentials or release secrets in the inventory.
 
 ## Read-only planner
 
-Run:
+Start with one authorized repository. Replace `OWNER/REPO` with its exact inventory name:
 
 ```bash
-python3 scripts/wordpress-plugin-fleet.py
+python3 scripts/wordpress-plugin-fleet.py --repository OWNER/REPO
 ```
 
-JSON output:
-
-```bash
-python3 scripts/wordpress-plugin-fleet.py --format json
-```
-
-Inspect a single repository:
-
-```bash
-python3 scripts/wordpress-plugin-fleet.py \
-  --repository cemfirat/wordpress-widget-custom-css-classes
-```
+Add `--format json` for JSON output. Omit `--repository` only for an authorized inventory-wide read.
 
 The planner reads `.ccf-wordpress-plugin.json` from each repository's configured default branch and classifies it as:
 
@@ -56,9 +29,7 @@ Planning never changes another repository.
 
 ## Authentication
 
-All currently inventoried repositories are public, so the planner works without authentication.
-
-For a future private repository, set an explicit cross-repository **read-only** token in:
+Public repositories need no token. For authorized private reads, set an explicit cross-repository **read-only** token in:
 
 ```text
 CCF_FLEET_GITHUB_TOKEN
@@ -71,21 +42,10 @@ The planner deliberately does not use GitHub Actions' repository-scoped `GITHUB_
 After the fleet planner has identified version drift, use the upgrade proposal planner:
 
 ```bash
-python3 scripts/wordpress-plugin-upgrade-plan.py
+python3 scripts/wordpress-plugin-upgrade-plan.py --repository OWNER/REPO
 ```
 
-For JSON output:
-
-```bash
-python3 scripts/wordpress-plugin-upgrade-plan.py --format json
-```
-
-Limit the proposal to one repository:
-
-```bash
-python3 scripts/wordpress-plugin-upgrade-plan.py \
-  --repository cemfirat/wordpress-calendar-booking
-```
+The same `--format json` and repository selection options apply.
 
 The proposal planner is deliberately conservative:
 
@@ -110,9 +70,7 @@ The write-capable orchestrator preserves these boundaries:
 6. open one focused PR only after green branch CI;
 7. never merge automatically and never write directly to protected `main`.
 
-## Current rollout model
-
-Blueprint `0.2.0` introduces explicit package-root and license-mode support. The fleet target is therefore advanced to `0.2.0` only after the implementation is reviewed.
+## Rollout model
 
 Blueprint contract changes must never be consumed silently. Enrolled repositories may temporarily appear as `version-drift` until each receives its own focused, tested upgrade.
 
