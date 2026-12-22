@@ -8,6 +8,8 @@
   Reusable GitHub ruleset templates and a small GitHub CLI helper for protecting a repository's <code>main</code> branch.
 </p>
 
+[Projektstand und Abnahme](#projektstand) · [Schnellstart](#schnellstart)
+
 The policy is intentionally split into two rulesets:
 
 - **Hard guardrails** protect `main` from deletion and force-pushes with **no bypass actors**.
@@ -15,76 +17,26 @@ The policy is intentionally split into two rulesets:
 
 Public and private repositories use the same technical protection. Explicit profiles prevent accidentally configuring the wrong visibility.
 
-## Einfacher Schnellstart fuer vorhandene Repositories
+## Schnellstart
 
-### Lokaler Speicherort auf meinem Mac
+Für ein bestehendes Repository zuerst **nur lesen**. Du brauchst Git, Bash, Python 3 und die angemeldete GitHub CLI (`gh`) mit Lesezugriff auf das Ziel, seine Rulesets und Actions. Die Profilskripte benötigen zusätzlich `jq` und Bash ab Version 4.
 
-Die bereits vorhandene Arbeitskopie von `repository-governance` liegt auf diesem Mac hier:
-
-`/Users/cemfirat/CCF/Klientel/CCF Development/GitHub/repository-governance`
-
-**Im Finder oeffnen:** `⌘ + ⇧ + G` druecken, den Pfad einfuegen und mit Enter bestaetigen.
-
-**Im Terminal verwenden** (die Anfuehrungszeichen sind wegen des Leerzeichens in `CCF Development` wichtig):
+Öffne die vorhandene Governance-Arbeitskopie im Terminal. Nur wenn sie fehlt:
 
 ```bash
-cd "$HOME/CCF/Klientel/CCF Development/GitHub/repository-governance"
-git pull --ff-only
-./scripts/setup.sh --all
-```
-
-`--all` zeigt nur den Status deiner Repositories und aendert keine Einstellungen. **Nicht erneut klonen**, wenn dieser Ordner bereits existiert. Dieser Pfad ist ein persoenlicher Speicherort; auf einem anderen Mac kann er anders sein.
-
-### Alle sicher korrigierbaren Repositories in einem Durchgang aktualisieren
-
-Nach einer lesenden Pruefung mit `./scripts/setup.sh --all` kannst du **nur die eindeutig als `AENDERN` eingestuften Repositories gesammelt absichern**:
-
-```bash
-./scripts/setup.sh --apply-safe-all --dry-run  # Erst alles ansehen, garantiert nur lesend
-./scripts/setup.sh --apply-safe-all            # Einmal bestaetigen, dann einzeln verifiziert speichern
-```
-
-Der zweite Befehl zeigt zunaechst alle betroffenen Projekte sowie deren konkreten CI-Pflichtchecks und GitHub-Regeln. Danach musst du bewusst **`ALLE N`** eintippen, wobei `N` die aktuell angezeigte Zahl ist (z. B. `ALLE 9`). Ein einfaches `ja` reicht absichtlich nicht. Vor **jedem** Repository wird der vollstaendige Remote-Zustand neu geprueft und jede Aenderung nach dem Speichern verifiziert. Bei Abweichungen oder API-Fehlern **stoppt der gesamte Lauf**; vorher bereits erfolgreich gepruefte Korrekturen bleiben erhalten. Ein erneuter Aufruf ist nach der Fehlerklaerung sicher moeglich.
-
-`PRUEFEN`-Sonderfaelle (fehlende echte PR-CI, Forks, fremde Regeln, Sonderbranch) werden **nie automatisch korrigiert**, ebenso wenig bereits geschuetzte `OK`-Repos. Es gibt **keinen** `--yes`-Modus fuer die Sammelfunktion und in nichtinteraktiven Sitzungen wird nichts geschrieben. `./scripts/setup.sh --all` bleibt dauerhaft **streng nur lesend**. Danach mit `--all` den neuen Stand kontrollieren.
-
-
-### Gezielte WordPress-Sonderfaelle
-
-Einige WordPress-Repositories brauchen einen bewusst abgestimmten Ansatz statt eines pauschalen CI-Defaults:
-
-- **wordpress-widget-custom-css-classes:** Die vorhandenen neun echten PR-GitHub-Actions-Jobs aus drei Workflows (`Test`, `WordPress plugin blueprint`, `WordPress Plugin Check`) koennen gemeinsam vorgeschrieben werden. Der Setup-Helfer prueft dafuer nur erfolgreiche Jobs vom **selben PR-Commit**, ohne alte Commits oder fremde CI-Apps zu mischen. Zusaetzlich muss der zugehoerige Workflow bereits auf **main** existieren und dort auf **pull_request** reagieren; sonst wird ein gruener Check aus einem noch ungemergten PR absichtlich nicht verpflichtend. Im [Sonderfall-Handbuch](wiki/WordPress-Sonderregeln.md) stehen die neun genauen `--check`-Namen.
-- **wordpress-calendar-booking:** Besitzt bereits ein kombiniertes, speziell benanntes Ruleset mit **elf echten Pflichtchecks**. `setup.sh` ueberschreibt solche Sonderregeln **absichtlich nicht**. `python3 scripts/migrate_calendar_booking.py --dry-run` prueft eine eng auf dieses Repo begrenzte **In-place-Migration** (ohne duplizierte Rulesets). Nach ausdruecklicher interaktiver Zustimmung koennen damit die persoenliche Bypass-Ausnahme entfernt und verpflichtend geschlossene PR-Diskussionen aktiviert werden, wobei alle elf Checks unveraendert erhalten bleiben.
-- **Clickdummy-Projekte:** PR-Workflows muessen einen echten erfolgreichen `Verify`-Check liefern, bevor die Regeln gesetzt werden. Bei `kalkurama-clickdummy` kann ein Merge wegen `pages-preview.yml` ein Pages-Deployment ausloesen; ohne separate Deployment-Freigabe nicht mergen.
-
-**Keine** Sondermigration schreibt ohne interaktive Freigabe oder verändert fremde Repositories. Echte Anwendungstests und Ruleset-Wirksamkeit bleiben danach am konkreten PR zu validieren.
-
-**Kein weiteres Repository notwendig:** Alle Regeln und Werkzeuge bleiben zentral in `repository-governance`. Fuer ein vorhandenes GitHub-Repository:
-
-```bash
-# Einmal auf dem Mac:
-brew install gh
-gh auth login
-# Nur falls das Repository noch nicht lokal vorhanden ist:
 git clone https://github.com/cemfirat/repository-governance.git
 cd repository-governance
-
-# Bei spaeteren Aufrufen zuerst: git pull --ff-only
-./scripts/setup.sh cemfirat/mein-projekt
 ```
 
-Das Werkzeug erkennt die Sichtbarkeit (public/private), bestehende Rulesets und echte bereits erfolgreiche GitHub-Actions-PR-Checks. Es zeigt **vor jeder Aenderung** die konkreten Schritte und fragt erst danach im Terminal nach `ja`. In Skripten ohne Terminal wird nicht automatisch geschrieben. Es aktualisiert auch bereits vorhandene Standard-Rulesets, ohne deren weitere Checks oder strengere Sonderregeln still zu ersetzen.
+Ersetze `OWNER/REPO` durch genau ein freigegebenes Ziel. Falls die Anmeldung fehlt, verwende zuerst `gh auth login`.
 
 ```bash
-./scripts/setup.sh cemfirat/mein-projekt --dry-run   # Nur pruefen
-./scripts/setup.sh --all                             # Alle eigenen Repositories NUR LESEN
-./scripts/setup.sh cemfirat/mein-projekt --check "Real CI Job"
-./scripts/setup.sh cemfirat/mein-projekt --yes       # Bewusst ohne Rueckfrage
+./scripts/setup.sh OWNER/REPO --dry-run
 ```
 
-**Wichtig:** Der Check muss vorher in einem erfolgreichen Pull-Request-Lauf von GitHub Actions tatsaechlich gelaufen sein. Ein neues/leeres Repository ohne echte PR-CI wird **nicht** durch einen fiktiven Pflichtcheck blockiert; erst die passende Projekt-CI einrichten und einen PR testen. Wenn mehrere passende Checks existieren, `--check` verwenden. Bestehende Sonder-Rulesets, Forks, archivierte Repositories, Default-Branches ohne `main` und zuvor eingerichtete menschliche Review-Pflichten werden zur manuellen Pruefung markiert. `--all` ist prinzipiell read-only, auch mit vielen Projekten.
+Die Vorschau liest GitHub, ändert aber keine Regeln. Prüfe Hauptbranch, Sichtbarkeit, bestehende Regeln und vorgeschlagene Pflichtchecks. Neue Checks müssen auf demselben PR-Commit erfolgreich gelaufen sein und zu echten GitHub-Actions-Workflows mit `pull_request` auf `main` gehören. Bei Bedarf die Vorschau mit `--check 'Jobname'` pro belegtem Job wiederholen. Keine erfundenen Checks.
 
-[Ausfuehrliche deutschsprachige Schritt-fuer-Schritt-Anleitung](wiki/Neue-Repositories-absichern.md).
+Bei fehlenden Nachweisen, Forks oder Sonderregeln stoppen. [Historische Sonderfälle](wiki/WordPress-Sonderregeln.md) sind keine Schreibaufträge. Änderungen benötigen eine eigene Freigabe; mögliche Veröffentlichungen beim Merge separat prüfen. [Anleitung zur Einrichtung und Nachkontrolle](wiki/Neue-Repositories-absichern.md).
 
 ## Gemeinsame Projektfuehrung – fuer alle eigenen Repositories
 
@@ -92,7 +44,7 @@ Der [projektuebergreifende Arbeitsstandard](standards/project-steering.md) legt 
 
 Die [Vorlage fuer einen datierten PROJECT-STATUS](templates/PROJECT-STATUS.md) wird nur nach Pruefung der strengeren projektspezifischen Regeln eingesetzt. Die vollstaendige Inventur aller eigenen Repositories wird **nicht** in diesem oeffentlichen Governance-Repository gespeichert, sondern im privaten Projektportfolio des Owners. Forks und fremde Upstream-Projekte bleiben Referenzen; keine automatische Dateiaenderung in allen Repos.
 
-Ein Statusdokument laesst sich mit `python3 scripts/validate-project-status.py docs/PROJECT-STATUS.md` auf Pflichtabschnitte und getrennte Evidenzfelder pruefen. Der Check ist quellneutral und strukturell: Er verifiziert weder Commits/CI noch Deployments, Installationen oder Abnahmen.
+`python3 scripts/validate-project-status.py README.md` prüft hier die Pflichtabschnitte und getrennten Nachweisfelder. Der Check bestätigt nur die Struktur, nicht Commits, CI, Deployments, Installationen oder Abnahmen.
 
 **Ausfuehrung:** erst die vorhandenen Produkt- und Repo-Regeln lesen; keine PR vor gruener Branch-CI; unabhängige PR-CI; exakte Tree-Pruefung; separat verifiziertes Release, Deployment und sichtbare Abnahme. Bestehende WordPress-Blueprints und Sonder-Rulesets bleiben unveraendert.
 
@@ -150,9 +102,9 @@ A concise operator handbook is version-controlled in [`wiki/`](wiki/). The handb
 
 ## Requirements
 
-- Bash
-- `jq`
-- GitHub CLI (`gh`) for live changes
+- Git, Bash and Python 3 for the setup quickstart
+- Bash 4+ and `jq` for the profile scripts
+- Authenticated GitHub CLI (`gh`) for GitHub reads and writes
 - A GitHub account and repository plan that supports the rules you intend to use
 - An existing `main` branch in the target repository
 
@@ -162,35 +114,31 @@ Authenticate the GitHub CLI before making live changes:
 gh auth login
 ```
 
-If you want to make CI checks required, run CI at least once in the target repository so the check names are known.
+Before requiring checks, verify the actual GitHub Actions jobs on a successful pull request. Preview the profile with `--dry-run` before any separately authorized write.
 
 ## New public or private repository — one command
 
 GitHub *project templates* copy files and workflows, **not repository Settings or Rulesets**. Governance stays the central policy source; your application must come from an actual language/project-specific GitHub template with working CI.
 
-Run one of these commands in the checked-out `repository-governance` folder after `gh auth login`:
+Preview the chosen profile offline in the checked-out `repository-governance` folder:
 
 ```bash
-bash scripts/create-protected-repository.sh OWNER/new-public --profile public --template OWNER/my-project-template --check test
-bash scripts/create-protected-repository.sh OWNER/new-private --profile private --template OWNER/my-project-template --check test
+bash scripts/create-protected-repository.sh OWNER/new-public --profile public --template OWNER/my-project-template --check test --dry-run
+bash scripts/create-protected-repository.sh OWNER/new-private --profile private --template OWNER/my-project-template --check test --dry-run
 ```
 
 The project template must be marked as a GitHub template, use `main` and contain real Actions workflows with the named test job. Change `--check test` to the real GitHub Actions job/context for your stack. Multiple `--check` arguments are supported. Without an explicit `--check`, `test` is the default. **Never use a dummy green test.**
 
-The creation wrapper calls `gh repo create` and immediately applies both rulesets, without clicking GitHub Settings. A `--dry-run` previews the command and the complete policies offline. If rule creation fails, the new repository is left in place with a prominent warning; it must not be used until protected.
+Without `--dry-run`, the creation wrapper calls `gh repo create` and immediately applies both rulesets. If rule creation fails, the new repository is left in place with a prominent warning; it must not be used until protected.
+
+For an *existing* repository, [inspect the target first](#schnellstart). These offline examples only preview the policies:
 
 ```bash
-bash scripts/create-protected-repository.sh OWNER/new-private --profile private --template OWNER/my-project-template --dry-run
+bash scripts/apply-rulesets.sh OWNER/existing-public --profile public --check test --dry-run
+bash scripts/apply-rulesets.sh OWNER/existing-private --profile private --check 'unit-tests' --dry-run
 ```
 
-For an *existing* repository, use:
-
-```bash
-bash scripts/apply-rulesets.sh OWNER/existing-public --profile public --check test
-bash scripts/apply-rulesets.sh OWNER/existing-private --profile private --check 'unit-tests'
-```
-
-`apply-rulesets.sh` checks the repository's real visibility, requires an existing `main`, **refuses to overwrite an existing ruleset**, and verifies the resulting protection. To upgrade a repo that already has older rulesets, adjust those existing rules under Settings → Rules → Rulesets; do not create duplicates.
+In write mode, `apply-rulesets.sh` checks the repository's real visibility, requires an existing `main`, **refuses to overwrite an existing ruleset**, and verifies the resulting protection. Review existing rules separately; do not create duplicates.
 
 ## Public and private profiles
 
@@ -218,6 +166,44 @@ Do not store tokens, credentials, private keys, customer data, or internal-only 
 ## Contributing
 
 Small, focused pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Projektstand
+
+**Stand / geprüft am:** 2026-12-22T16:00:31+01:00 (Europe/Vienna); **belegter Default-Commit:** [`79264badd6bd329e5b31239b1ce62972383b4350`](https://github.com/cemfirat/repository-governance/commit/79264badd6bd329e5b31239b1ce62972383b4350).
+
+**Aktives Issue / Arbeitsauftrag:** [#44 – Projektführung und Nachweise](https://github.com/cemfirat/repository-governance/issues/44). Momentaufnahme dieses Repositories, kein Live-Status anderer Projekte.
+
+## 1. Ziel und geltende Entscheidungen
+
+Wiederverwendbare Schutzregeln, Standards und Prüfwerkzeuge bereitstellen. Strengere Projektregeln gehen vor. Nach dem [Arbeitsstandard](standards/project-steering.md) verantwortet die technische Leitung Prüfung und Nachweise, der Auftraggeber Prioritäten und fachliche Abnahme.
+
+## 2. Nachgewiesener Zustand
+
+| Bereich | Befund zum Prüfzeitpunkt | Beleg vom 22.12.2026 |
+| --- | --- | --- |
+| Quelle / Default-Branch | `main` am oben verlinkten Commit | [Main-CI grün](https://github.com/cemfirat/repository-governance/actions/runs/51023647225) |
+| Implementiert / Test | Die Statusprüfung kontrolliert die Dokumentstruktur. Die Einbindungsprüfung vergleicht die Workflow-Datei mit ihrem Git-Objekt. | [Statusprüfung (#89)](https://github.com/cemfirat/repository-governance/issues/44#issuecomment-7946034701), [Workflow-Prüfung (#90)](https://github.com/cemfirat/repository-governance/issues/48#issuecomment-7946034691) |
+| Branch-CI / PR-CI / Merge | `cdaf348315866475788eab4c85ac9b3b3fed62d7`: beide Läufe grün, Dateibaum identisch mit dem Merge | [Branch](https://github.com/cemfirat/repository-governance/actions/runs/51022938299), [PR](https://github.com/cemfirat/repository-governance/actions/runs/51023293777), [Merge #90](https://github.com/cemfirat/repository-governance/pull/90) |
+| Veröffentlichung / Signatur | Kein GitHub-Release gelistet; Signatur nicht geprüft | [Releases](https://github.com/cemfirat/repository-governance/releases) |
+| Installation / Deployment | Nicht geprüft | Keine Betriebsinventur |
+| Backup / Restore / Isolation | Nicht geprüft | Kein Wiederherstellungstest |
+| Browser / Rollen / Fachabnahme | Nicht geprüft | Keine Abnahme aus CI abgeleitet |
+
+**Ausdrücklich nicht belegt:** Übernahme in allen Projekten, aktueller Betrieb bei Kunden oder Providern und vollständige Sicherheitsabdeckung.
+
+## 3. Meilensteine und Akzeptanz
+
+**Fertig:** [Projektführung (#45)](https://github.com/cemfirat/repository-governance/pull/45), [Sicherheitsstandard (#47)](https://github.com/cemfirat/repository-governance/pull/47) und [wiederverwendbare Sicherheitsprüfung (#49)](https://github.com/cemfirat/repository-governance/pull/49) sind zentral integriert. Für dieses Repository dokumentiert [#35](https://github.com/cemfirat/repository-governance/issues/35#issuecomment-7947775918) die wirksame Merge-Sperre: [Probe #91](https://github.com/cemfirat/repository-governance/pull/91) wurde bei rotem Pflichtcheck blockiert und ohne Merge geschlossen.
+
+**Offen / Blockiert:** Für [#44](https://github.com/cemfirat/repository-governance/issues/44) fehlen noch projektspezifische Übernahmen und die Gesamtübergabe. Separat offen: [Sonderfälle einzeln abnehmen (#41)](https://github.com/cemfirat/repository-governance/issues/41), [Sicherheitsanforderungen und Nachweise je Projekt prüfen (#46)](https://github.com/cemfirat/repository-governance/issues/46) und [Einbindung und Abweichungen je Ziel belegen (#48)](https://github.com/cemfirat/repository-governance/issues/48).
+
+**Nächste zulässige Aktion:** Für #44 zuerst den Status-Einstieg gegen `main` und die offenen Kriterien prüfen. Für jede freigegebene Übernahme den datierten Nachweis, grüne Branch-CI vor dem PR, separate grüne PR-CI und einen identischen Merge-Tree belegen.
+
+**Nicht verändert:** Dieser Nachweis ändert keine Schutzregeln, Zielprojekte, Releases oder Installationen.
+
+## 4. Pflegevertrag
+
+Vor Arbeitsbeginn Issue und `main` neu prüfen. Nach Entscheidungen, Arbeitspaketen, Merges, Veröffentlichungen und Abnahmen diesen Einstieg mit Beobachtungsdatum und Primärquellen fortschreiben. Während eines Release-Freeze Nachweise zunächst im Issue sichern.
 
 ## License
 

@@ -1,86 +1,34 @@
-# GitHub-Repositories mit einem Terminal-Befehl absichern
+# GitHub-Repositories prüfen und absichern
 
-Fuer alle deine GitHub-Projekte reicht das bestehende zentrale Repository **[repository-governance](https://github.com/cemfirat/repository-governance)**. Du brauchst **kein** neues `repository-blueprint-ai`.
+## Einmal einrichten
 
-## Einmal auf deinem Mac einrichten
-
-1. Terminal oeffnen und [GitHub CLI](https://cli.github.com/) installieren: `brew install gh` (Homebrew muss vorhanden sein).
-2. Mit `gh auth login` einmalig am eigenen GitHub-Konto anmelden. Die CLI muss die Berechtigung besitzen, Repository-Rulesets zu verwalten.
-3. `git clone https://github.com/cemfirat/repository-governance.git` und dann `cd repository-governance`.
-4. Aktuelle Version bei spaeteren Aufrufen per `git pull --ff-only` holen. Python 3 wird benoetigt; `python3 --version` prueft das.
+Verwende Git, Bash, Python 3 und die [GitHub CLI](https://cli.github.com/) mit Lesezugriff auf das Ziel, seine Rulesets und Actions. Falls nötig, mit `gh auth login` anmelden. Öffne die vorhandene Arbeitskopie von `repository-governance` oder klone sie einmal mit `git clone https://github.com/cemfirat/repository-governance.git` und wechsle mit `cd repository-governance` hinein.
 
 ## 1. GitHub-Repository vorbereiten
 
-Du kannst ein bereits vorhandenes oder neu angelegtes Repository verwenden (Public oder Private). Ein neues Repository muss seinen Hauptbranch `main` haben. Vor dem Setzen verpflichtender CI-Checks muss eine **echte Projekt-CI auf Pull Requests nach main** mindestens einmal erfolgreich gelaufen sein. Ohne Code/Tests kann das Tool keine inhaltlichen Anwendungstests erfinden.
+Das Ziel kann öffentlich oder privat sein. Für die Standardregeln braucht es `main` als Hauptbranch und eine **echte Projekt-CI für Pull Requests nach `main`**. Keine Platzhalter als Pflichtchecks einrichten.
 
-## 2. Genau ein Befehl
+## 2. Ein Ziel nur lesen
 
-```bash
-./scripts/setup.sh cemfirat/mein-projekt
-```
-
-`mein-projekt` durch den echten Repository-Namen ersetzen.
-
-Das Tool liest die GitHub-Einstellungen und zeigt dir:
-- Sichtbarkeit Public/Private und aktuellen Hauptbranch;
-- vorhandene Hard-Guardrails und Merge-Regeln;
-- bekannte reale GitHub-Actions-Tests;
-- genau welche Schutzregeln neu eingerichtet oder aktualisiert wuerden.
-
-**Es schreibt erst nach einer sichtbaren Vorschau und deiner Eingabe `ja`.** Wenn das Tool in einer nicht-interaktiven Umgebung laeuft, schreibt es ohne `--yes` generell nichts. Unbekannte Sonderregeln werden nicht einfach ueberschrieben.
-
-Erfolg bedeutet: Pflicht-Pull-Requests, ein echter verpflichtender GitHub-Actions-Check (strikter aktueller Branch), aufgeloeste Code-Diskussionen, keine normalen Ausnahmen sowie Hard-Guardrails gegen Loeschen und Force-Push. `0` Pflicht-Approvals ist absichtlich korrekt, weil KI-Agenten entwickeln und ChatGPT als Technical Lead prueft. Es wird keine Fake-Review erzeugt.
-
-## 3. Alle sicheren Korrekturen auf einmal vornehmen
-
-Nach dem ersten Test an einem einzelnen Repository ist das der einfachste Weg fuer den Rest deiner Projekte:
+`OWNER/REPO` durch das freigegebene Repository ersetzen:
 
 ```bash
-./scripts/setup.sh --apply-safe-all --dry-run
-./scripts/setup.sh --apply-safe-all
+./scripts/setup.sh OWNER/REPO --dry-run
 ```
 
-Der erste Befehl zeigt nur die Vorschau. Der zweite zeigt dieselbe Art von Vorschau und fragt am Ende **einmalig** nach `ALLE N`, wobei `N` die angezeigte Anzahl ist. Ein normales `ja` reicht bewusst nicht aus. Das Tool nimmt danach die betroffenen Projekte nacheinander vor und prueft die gespeicherten GitHub-Regeln nach jedem Schreibvorgang.
+Sichtbarkeit, Hauptbranch und vorgeschlagene Änderungen prüfen. Falls mehrere Jobs infrage kommen, die Vorschau mit `--check 'Name des echten CI-Jobs'` je belegtem Job wiederholen. Für neue Pflichtchecks müssen erfolgreiche GitHub-Actions-Jobs auf demselben PR-Commit und passende `pull_request`-Workflows auf `main` nachgewiesen sein.
 
-**Wichtig:** Nur `AENDERN`-Repos mit eindeutig sicherem Aenderungsplan werden aktualisiert. Alle als `PRUEFEN` eingestuften Repositories werden uebersprungen (z. B. fehlende echte CI, Sonderregeln, Forks, `develop`/`master`-Branches). Die Zuweisung wird vor jeder Aenderung erneut kontrolliert. Bei einem unerwarteten Fehler stoppt der Lauf; die zuvor erfolgreich gespeicherten Schutzregeln bleiben erhalten. Nach Fehlerklaerung kannst du den Befehl erneut ausfuehren. Der Sammelmodus unterstuetzt aus Sicherheitsgruenden kein `--yes` und keine nicht-interaktive Freigabe.
+### Wann eine manuelle Prüfung nötig ist
 
-Zum Abschluss:
+- **Keine echte PR-CI:** zuerst geeignete Projekttests nachweisen. Vor dem PR muss die Branch-CI für den exakten Commit grün sein.
+- **Anderer Hauptbranch, Fork, Archiv oder fehlende Rechte:** nicht automatisch umstellen.
+- **Sonderregeln, klassische Branch Protection oder verpflichtende Reviews:** vorhandenen Schutz nicht ersetzen oder duplizieren.
+- **Geänderter Stand:** Vorschau erneut erstellen, nicht den alten Plan ausführen.
 
-```bash
-./scripts/setup.sh --all
-```
+## 3. Nur mit gesonderter Freigabe ändern
 
-Dieser Kontrollbefehl aendert grundsaetzlich nichts. Er zeigt auch die verbliebenen Sonderfaelle an, die wir in Ruhe einzeln behandeln.
+Erst mit Verwaltungsrechten und ausdrücklicher Freigabe den geprüften Einzelaufruf ohne `--dry-run` wiederholen. Den angezeigten Plan erneut vergleichen und nur bei Übereinstimmung mit `ja` bestätigen. `--yes` überspringt diese Rückfrage. Danach die gespeicherten Regeln und die tatsächliche Merge-Sperre getrennt prüfen.
 
-## 4. Erst alle Repositories pruefen (ohne Aenderungen)
+**Sammelmodus:** Nur bei entsprechendem Auftrag `./scripts/setup.sh --all` für eine lesende Bestandsaufnahme nutzen. Ergebnisse vertraulich behandeln. `--apply-safe-all --dry-run` zeigt die Sammelvorschau. Ohne `--dry-run` erfordert der Sammelmodus die interaktive Eingabe `ALLE N` für die angezeigte Anzahl, nie `--yes`. Nur `AENDERN` kommt infrage, nicht `OK` oder `PRUEFEN`. Bei Fehlern stoppen; bereits gespeicherte Änderungen bleiben bestehen.
 
-```bash
-./scripts/setup.sh --all
-```
-
-Das listet die Repositories des angemeldeten GitHub-Kontos und meldet **OK**, **AENDERN** oder **PRUEFEN**. Dieser Aufruf ist strikt read-only; er schreibt nie Einstellungen. Optional: `./scripts/setup.sh --all --owner cemfirat`.
-
-## Weitere Optionen
-
-```bash
-./scripts/setup.sh cemfirat/mein-projekt --dry-run
-./scripts/setup.sh cemfirat/mein-projekt --check 'Name des echten CI-Jobs'
-./scripts/setup.sh cemfirat/mein-projekt --yes
-```
-
-- `--dry-run`: absolut keine Aenderungen;
-- `--check`: falls GitHub mehrere passende PR-Jobs zeigt; mehrfach nutzbar, aber nur fuer nachweislich erfolgreiche GitHub-Actions-PR-Jobs;
-- `--yes`: bewusste, nicht-interaktive Zustimmung, **nicht** mit `--all` kombinierbar.
-
-## Wann das Tool absichtlich stoppt
-
-- **Keine echte PR-CI:** zuerst einen Workflow mit Projekt-Tests einrichten und einen PR erfolgreich pruefen; danach erneut aufrufen.
-- **Mehrere unterschiedliche CI-Checks:** den benoetigten Job mit `--check` waehlen; vorhandene Pflichtchecks werden nicht ersetzt.
-- **Hauptbranch `master` / `develop`:** keine automatische Umbenennung, manuell das passende Schutzkonzept festlegen.
-- **Alte Sonder-Rulesets oder klassische Branch Protection:** erst manuell einschaetzen, nicht duplizieren.
-- **Archiviert, Fork, Pflicht-Reviewer bereits > 0 oder fehlende GitHub-Rechte:** keine stillschweigende Aenderung.
-- **Aenderung durch anderen Agenten waehrend deiner Vorschau:** Abbruch statt Ueberschreiben; neuen Plan erstellen.
-
-Die vorhandenen fortgeschrittenen Skripte `apply-rulesets.sh` und `create-protected-repository.sh` bleiben verfuegbar. Ein normales GitHub-Projekt-Template uebernimmt administrative Regeln **nicht** automatisch. Der hier beschriebene Weg ist fuer **bereits bestehende** Repositories geeignet und benoetigt keine zusaetzliche Projektvorlage.
-
-**Sicherheitsgrenze:** Die Offline-Tests beweisen die korrekte geplante Logik, nicht die tatsaechliche GitHub-Administratorausfuehrung mit einem neuen Testrepo. Nach der ersten echten Einrichtung auch die gespeicherten Rulesets und die Merge-Blockade bei fehlendem CI einmal kontrollieren.
+Offline-Tests belegen die Planungslogik, keine wirksame GitHub-Konfiguration.
