@@ -44,7 +44,7 @@ def rule(bypass=None, app=15368, strict=True):
 
 class SecurityEnrollmentTest(unittest.TestCase):
     def test_round_trip_and_trigger(self):
-        for profile in ("source", "npm", "composer", "composer-npm", "pnpm", "npm-pnpm"):
+        for profile in ("source", "npm", "npm-multi", "composer", "composer-npm", "pnpm", "npm-pnpm"):
             for trigger in ("push", "marker"):
                 for weekly in (False, True):
                     text = render(REF, profile, trigger, weekly)
@@ -53,6 +53,7 @@ class SecurityEnrollmentTest(unittest.TestCase):
                     self.assertEqual("schedule:" in text, weekly)
                     self.assertNotIn("secrets: inherit", text)
                     self.assertNotIn("pull_request_target", text)
+                    self.assertEqual("npm-policy-ref:" in text, profile == "npm-multi")
     def test_bad_ref_and_drift(self):
         with self.assertRaises(ValueError):
             render("main", "source", "push")

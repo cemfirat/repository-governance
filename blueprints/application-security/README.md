@@ -1,6 +1,6 @@
-# Reusable security baseline — initial rollout
+# Reusable security baseline
 
-**Version:** 2026-12-03. Implements part of [Application Security](../../standards/application-security.md). The public reusable workflow is called from approved first-party repositories by full commit SHA. It never replaces existing product-specific CI, security review, ASVS evidence or release gates.
+**Version:** 2026-12-22. Implements part of [Application Security](../../standards/application-security.md). The public reusable workflow is called from approved first-party repositories by full commit SHA. It never replaces existing product-specific CI, security review, ASVS evidence or release gates.
 
 ## Scope of this first implementation
 
@@ -8,12 +8,15 @@
 | --- | --- |
 | source | No supported/recognized dependency manifest in the tracked tree; secret detection only |
 | npm | Root package.json + package-lock.json (v2/v3), including development packages |
+| npm-multi | Opt-in npm v3 workspaces and independent lock roots; each lockfile is inventoried and scanned independently |
 | composer | Root composer.json + composer.lock, including development packages |
 | composer-npm | Both pairs |
 | pnpm | Root package.json + pnpm-lock.yaml v9.0, single root importer, registry-style package identities only |
 | npm-pnpm | Root package.json and both root Node lockfiles; both are scanned independently |
 
-Other common dependency manifests, missing pairs, nested workspaces, symlinks, submodules and unresolved Git LFS content fail closed for manual scope review. This is intentionally conservative, not a complete detector of all programming languages or dependencies. WordPress core/plugins, vendored libraries, GitHub Actions, CDNs, build artifacts, OS/container packages and other ecosystems need separate reviewed coverage. Source-only must not be treated as dependency security approval.
+Outside the explicit `npm-multi` profile, common dependency manifests, missing pairs, nested workspaces, symlinks, submodules and unresolved Git LFS content fail closed for manual scope review. This is intentionally conservative, not a complete detector of all programming languages or dependencies. WordPress core/plugins, vendored libraries, GitHub Actions, CDNs, build artifacts, OS/container packages and other ecosystems need separate reviewed coverage. Source-only must not be treated as dependency security approval.
+
+The `npm-multi` profile is the explicit exception to the single-root npm scope. It supports a restricted npm v3 lock format, root workspace members and independently locked subprojects, requires an explicit root `packageManager` version, and rejects dependency-bearing manifests without a lock or validated workspace membership. The bounded inventory supports at most 16 lock roots and 20,000 package identities per lock root. This profile currently permits no dependency-free standalone manifests. Its canonical caller pins the central workflow and trusted inventory-policy checkout to the same full commit SHA. Unsupported paths, manager settings, lock graphs and registry sources fail closed. No npm install, project script or target scanner configuration is executed; every lockfile needs its own exact scanner evidence.
 
 Uses Trivy 0.77.0 from its [immutable official release](https://github.com/aquasecurity/trivy/releases/tag/v0.77.0), with the Linux x64 archive SHA-256 from the release asset metadata fixed in the reusable workflow. Only GitHub-hosted Ubuntu runners; checkout pinned to reviewed commit, no persisted credentials, no inherited secrets, no project build/install scripts. Only exact tracked regular Git blobs copied into isolated scratch space; scanner configuration/ignore files from the target are not loaded, telemetry disabled, dependency identification offline; fresh advisory DB downloaded from configured default registries, timestamp required within 72 hours. Raw reports stay in ephemeral runner scratch space, never printed or uploaded. Redacted counts only. Findings require controlled private triage; an isolated local reproduction may retain a protected report. A secret detection can be a false positive; don't bypass or publish a credential, rotate confirmed exposed secrets. Any recognized secret or high/critical/unknown-severity advisory blocks the scoped check. Medium/low findings are counted and need normal risk triage. No automatic exception mechanism in this first version.
 
@@ -25,7 +28,7 @@ Secret scanning is current tracked snapshot, not Git history, and only recognize
 2. Select the reviewed merged central SHA; render a candidate caller **locally**, inspect before committing:
 
    ```bash
-   python3 scripts/security_enrollment.py render --ref FULL_CENTRAL_SHA --profile composer-npm --trigger marker
+   python3 scripts/security_enrollment.py render --ref FULL_CENTRAL_SHA --profile npm-multi --trigger marker
    ```
 
    Use trigger push for repos where normal branch pushes intentionally run CI, marker only for repos whose existing contract uses exactly .github/branch-ci-trigger. Optional --weekly adds Monday 05:17 UTC (GitHub scheduling may be delayed/disabled); review runner budget and existing cadence first. Never choose a trigger on behalf of a repository without reading its rules.

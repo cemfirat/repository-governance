@@ -14,7 +14,7 @@ from repository_setup import GitHub, SetupError, REPO_PATTERN, GITHUB_ACTIONS_AP
 
 CENTRAL = "cemfirat/repository-governance"
 CALLER = ".github/workflows/security-baseline.yml"
-PROFILES = ("source", "npm", "composer", "composer-npm", "pnpm", "npm-pnpm")
+PROFILES = ("source", "npm", "npm-multi", "composer", "composer-npm", "pnpm", "npm-pnpm")
 TRIGGERS = ("push", "marker")
 CHECK = "Security baseline / Scan source"
 
@@ -23,6 +23,7 @@ def render(ref: str, profile: str, trigger: str, weekly: bool = False) -> str:
         raise ValueError("Require a full immutable commit SHA and supported profile/trigger")
     marker = "    paths:\n      - '.github/branch-ci-trigger'\n" if trigger == "marker" else ""
     schedule = "  schedule:\n    - cron: '17 5 * * 1'\n" if weekly else ""
+    policy_ref = f"      npm-policy-ref: {ref}\n" if profile == "npm-multi" else ""
     return (
         "name: Application security baseline\n\non:\n  workflow_dispatch:\n"
         "  pull_request:\n    branches: [main]\n"
@@ -30,7 +31,7 @@ def render(ref: str, profile: str, trigger: str, weekly: bool = False) -> str:
         "\npermissions:\n  contents: read\n\njobs:\n  security:\n"
         "    name: Security baseline\n"
         f"    uses: {CENTRAL}/.github/workflows/security-baseline.yml@{ref}\n"
-        f"    with:\n      profile: {profile}\n"
+        f"    with:\n      profile: {profile}\n" + policy_ref
     )
 
 def read_file(gh: GitHub, repo: str, sha: str) -> str:

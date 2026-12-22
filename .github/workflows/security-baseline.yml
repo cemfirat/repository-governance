@@ -4,9 +4,13 @@ on:
   workflow_call:
     inputs:
       profile:
-        description: Explicit source, npm, composer, composer-npm, pnpm or npm-pnpm profile
+        description: Explicit source, npm, npm-multi, composer, composer-npm, pnpm or npm-pnpm profile
         type: string
         required: true
+      npm-policy-ref:
+        description: Full central commit SHA for the trusted npm-multi inventory policy
+        type: string
+        default: ''
       self-test:
         description: Run synthetic scanner and policy regression fixtures
         type: boolean
@@ -24,6 +28,36 @@ jobs:
       - name: Checkout caller source without persisted credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+      - name: Validate trusted npm policy pin and checkout path
+        if: ${{ inputs.profile == 'npm-multi' || inputs.self-test }}
+        shell: bash
+        env:
+          SECURITY_NPM_POLICY_REF: ${{ inputs.npm-policy-ref }}
+        run: |
+          set -euo pipefail
+          [[ "$SECURITY_NPM_POLICY_REF" =~ ^[0-9a-f]{40}$ ]]
+          python3 -I - <<'CHECK_POLICY_PATH'
+          import subprocess
+          import os
+          root = os.environ["GITHUB_WORKSPACE"]
+          paths = subprocess.check_output(
+              ["git", "ls-tree", "-r", "-z", "--name-only", "HEAD"], cwd=root
+          ).split(b"\0")
+          if any(path == b"_governance-security-policy"
+                 or path.startswith(b"_governance-security-policy/") for path in paths):
+              raise SystemExit("Reserved npm policy checkout path is tracked")
+          CHECK_POLICY_PATH
+      - name: Checkout trusted npm inventory policy
+        if: ${{ inputs.profile == 'npm-multi' || inputs.self-test }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cemfirat/repository-governance
+          ref: ${{ inputs.npm-policy-ref }}
+          path: _governance-security-policy
           persist-credentials: false
           fetch-depth: 1
           submodules: false
@@ -46,20 +80,24 @@ jobs:
         env:
           SECURITY_PROFILE: ${{ inputs.profile }}
           SECURITY_SELF_TEST: ${{ inputs.self-test }}
+          SECURITY_NPM_POLICY_REF: ${{ inputs.npm-policy-ref }}
         run: |
           set -euo pipefail
           umask 077
           python3 -I - <<'PY'
           import datetime
+          import hashlib
           import json
           import os
           from pathlib import Path
+          import sys
           import subprocess
           import tempfile
           import re
           
           PROFILES = {
-              "source": set(), "npm": {"npm"}, "composer": {"composer"},
+              "source": set(), "npm": {"npm"}, "npm-multi": {"npm-multi"},
+              "composer": {"composer"},
               "composer-npm": {"composer", "npm"}, "pnpm": {"pnpm"},
               "npm-pnpm": {"npm", "pnpm"},
           }
@@ -90,7 +128,11 @@ jobs:
               selected = set()
               node_names = {"package.json", "package-lock.json", "pnpm-lock.yaml"}
               found = {p for p in paths if Path(p).name in node_names}
-              if found:
+              if profile == "npm-multi":
+                  require(any(Path(p).name == "package.json" for p in found),
+                          "npm-multi requires a tracked root manifest and lock inventory")
+                  selected.add("npm-multi")
+              elif found:
                   require(found <= node_names and "package.json" in found and len(found) > 1,
                           "Missing root Node manifest/lock pair or nested workspace: manual review")
                   selected.update(family for family in ("npm", "pnpm") if PAIRS[family][1] in found)
@@ -272,6 +314,40 @@ jobs:
                       level = vuln.get("Severity")
                       counts[level if level in counts else "UNKNOWN"] += 1
               return counts
+
+          def evaluate_npm_multi(report, target, paths, policy_scripts):
+              scripts = Path(policy_scripts)
+              require(scripts.is_absolute() and scripts.is_dir() and not scripts.is_symlink()
+                      and scripts.resolve() == scripts,
+                      "Trusted npm inventory policy unavailable")
+              trusted_policy = {
+                  "security_npm_scope.py": "8d66c2689f363064a6a82f47013f3c558dc1abbf63afc14d40767654b9e78686",
+                  "security_npm_resolution.py": "b35010dd9e23ee34036c4539d8403db9b44f4c365b785a2f1cd490da6aa3f79c",
+                  "security_npm_semver.py": "cf67ec13bbc73263f104e32d7216d976fe4978acd8b56fba2401afb4d1c9bd99",
+                  "security_npm_report.py": "823c18bae49c48408bb6af0f95aef39e182d315aa16ef4a225a3f7cdc3a3a509",
+              }
+              for name, digest in trusted_policy.items():
+                  source = scripts / name
+                  require(source.is_file() and not source.is_symlink()
+                          and source.stat().st_size <= 262144
+                          and hashlib.sha256(source.read_bytes()).hexdigest() == digest,
+                          "Trusted npm inventory policy does not match workflow pin")
+              sys.path.insert(0, str(scripts))
+              try:
+                  from security_npm_report import strict_npm_report_inventory, verify_npm_report
+                  from security_npm_scope import ScopeError, strict_json
+                  manager = strict_json(target, "package.json").get("packageManager")
+                  external, local = strict_npm_report_inventory(
+                      target, paths, npm_manager=manager, standalone_manifests=[]
+                  )
+                  require(len(external) > 1 or bool(local.get("package-lock.json")),
+                          "npm-multi requires workspace membership or multiple lock roots")
+                  return verify_npm_report(report, target, external, local)
+              except ScopeError as exc:
+                  raise GateError(str(exc)) from exc
+              finally:
+                  if sys.path and sys.path[0] == str(scripts):
+                      sys.path.pop(0)
           
           def scanner(binary, work, target, kind):
               output = work / (kind + "-report.json")
@@ -363,11 +439,13 @@ jobs:
               scanner output or a scan of installed packages.
               """
               root_version, member_version, tools_version = versions
-              main = {"name": "fixture-root", "version": "1.0.0", "workspaces": ["apps/*"],
+              manager = "npm@10.9.2"
+              main = {"name": "fixture-root", "version": "1.0.0", "packageManager": manager,
+                      "workspaces": ["apps/*"],
                       "devDependencies": {name: root_version}}
-              member = {"name": "@fixture/client", "version": "1.0.0",
+              member = {"name": "@fixture/client", "version": "1.0.0", "packageManager": manager,
                         "devDependencies": {name: member_version}}
-              tools = {"name": "fixture-tools", "version": "1.0.0",
+              tools = {"name": "fixture-tools", "version": "1.0.0", "packageManager": manager,
                        "devDependencies": {name: tools_version}}
           
               def external(version):
@@ -395,18 +473,27 @@ jobs:
                       "tools/independent/package-lock.json": {(name, tools_version)}}
           
           
-          def self_test_multi_root(binary, work):
+          def self_test_multi_root(binary, work, policy_scripts):
               # Synthetic unpublished name tests the no-advisory report path, not whether
               # any real package is safe. SHA-512 strings are fixture metadata only.
+              fixture_paths = [
+                  "package.json", "package-lock.json",
+                  "apps/client/package.json", "apps/client/package-lock.json",
+                  "tools/independent/package.json", "tools/independent/package-lock.json",
+              ]
               clean = work / "npm-multi-clean"
               expected = make_multi_root_fixture(clean, "governance-fixture-no-registry-20261209",
                                                  ("1.0.0", "2.0.0", "3.0.0"))
-              evidence = verify_multi_root_fixture(scanner(binary, work, clean, "vuln"), clean, expected)
+              clean_report = scanner(binary, work, clean, "vuln")
+              evidence = verify_multi_root_fixture(clean_report, clean, expected)
+              clean_counts = evaluate_npm_multi(clean_report, clean, fixture_paths, policy_scripts)
+              require(not any(clean_counts.values()), "Production npm-multi clean fixture reported advisories")
               require(not any(evidence.values()), "Unexpected clean multi-root fixture advisories")
               vulnerable = work / "npm-multi-vulnerable"
               expected = make_multi_root_fixture(vulnerable, "lodash", ("4.17.20", "4.17.19", "4.17.18"))
               report = scanner(binary, work, vulnerable, "vuln")
               evidence = verify_multi_root_fixture(report, vulnerable, expected)
+              evaluate_npm_multi(report, vulnerable, fixture_paths, policy_scripts)
               # Require the known-vulnerable direct dev version in each independent lock.
               for lock, version in (("package-lock.json", "4.17.20"),
                                     ("apps/client/package-lock.json", "4.17.19"),
@@ -425,10 +512,11 @@ jobs:
               print("Scanner self-tests passed (npm multi-root clean, per-lock versions, independent dev advisories, scanner failure)")
           
           
-          def self_test(binary, work):
+          def self_test(binary, work, policy_scripts):
               for paths, profile, expected in [
                   (["README.md"], "source", True),
                   (["package.json", "package-lock.json"], "npm", True),
+                  (["package.json", "package-lock.json"], "npm-multi", True),
                   (["composer.json", "composer.lock", "package.json", "package-lock.json"], "composer-npm", True),
                   (["package.json"], "npm", False),
                   (["package.json", "package-lock.json"], "source", False),
@@ -532,7 +620,7 @@ jobs:
                               for row in rows for v in row.get("Vulnerabilities") or []),
                           "Independent dual-lockfile advisory evidence missing")
               print("Scanner self-tests passed (pnpm v9 dev, multiple versions, npm-pnpm separate inventories)")
-              self_test_multi_root(binary, work)
+              self_test_multi_root(binary, work, policy_scripts)
           
           def main():
               root = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
@@ -546,14 +634,32 @@ jobs:
                   paths = stage_tracked(root, target)
                   profile = os.environ["SECURITY_PROFILE"]
                   families = select_profile(paths, profile)
+                  policy_scripts = None
+                  if profile == "npm-multi" or os.environ["SECURITY_SELF_TEST"] == "true":
+                      policy_ref = os.environ["SECURITY_NPM_POLICY_REF"]
+                      require(re.fullmatch(r"[0-9a-f]{40}", policy_ref),
+                              "Full immutable npm policy reference required")
+                      policy_root = root / "_governance-security-policy"
+                      require(policy_root.is_dir() and not policy_root.is_symlink()
+                              and subprocess.check_output(
+                                  ["git", "rev-parse", "HEAD"], cwd=policy_root, text=True
+                              ).strip() == policy_ref,
+                              "Trusted npm inventory policy pin mismatch")
+                      policy_scripts = policy_root / "scripts"
+                      require(policy_scripts.is_dir() and not policy_scripts.is_symlink(),
+                              "Trusted npm inventory policy unavailable")
                   if os.environ["SECURITY_SELF_TEST"] == "true":
-                      self_test(binary, work)
+                      self_test(binary, work, policy_scripts)
                   secrets = result_count(scanner(binary, work, target, "secret"), "Secrets")
                   print("Source SHA:", sha, "| Profile:", profile, "| Tracked files:", len(paths))
                   print("Recognized secret findings:", secrets)
                   blocked = secrets > 0
                   if families:
-                      counts = evaluate_dependencies(scanner(binary, work, target, "vuln"), target, families)
+                      report = scanner(binary, work, target, "vuln")
+                      if families == {"npm-multi"}:
+                          counts = evaluate_npm_multi(report, target, paths, policy_scripts)
+                      else:
+                          counts = evaluate_dependencies(report, target, families)
                       print("Dependency advisory counts:", json.dumps(counts, sort_keys=True))
                       blocked |= counts["HIGH"] + counts["CRITICAL"] + counts["UNKNOWN"] > 0
                   else:
