@@ -21,13 +21,15 @@ def status_document():
             "**Aktives Issue / Arbeitsauftrag:** https://example.invalid/issue/1",
             "## 1. Ziel und geltende Entscheidungen",
             "## 2. Nachgewiesener Zustand",
-            "| Quelle / Default-Branch |",
-            "| Implementiert / Test |",
-            "| Branch-CI / PR-CI / Merge |",
-            "| Veröffentlichung / Signatur |",
-            "| Installation / Deployment |",
-            "| Backup / Restore / Isolation |",
-            "| Browser / Rollen / Fachabnahme |",
+            "| Schicht | Stand | Beleg |",
+            "| --- | --- | --- |",
+            "| Quelle / Default-Branch | unknown | source |",
+            "| Implementiert / Test | unknown | source |",
+            "| Branch-CI / PR-CI / Merge | unknown | source |",
+            "| Veröffentlichung / Signatur | unknown | source |",
+            "| Installation / Deployment | unknown | source |",
+            "| Backup / Restore / Isolation | unknown | source |",
+            "| Browser / Rollen / Fachabnahme | unknown | source |",
             "**Ausdrücklich nicht belegt:**",
             "## 3. Meilensteine und Akzeptanz",
             "**Fertig:**",
@@ -44,7 +46,9 @@ class ProjectStatusValidationTests(unittest.TestCase):
         self.assertEqual([], validator.validate_status_text(status_document()))
 
     def test_rejects_missing_separate_operational_evidence(self):
-        text = status_document().replace("| Installation / Deployment |", "")
+        text = status_document().replace(
+            "| Installation / Deployment | unknown | source |", ""
+        )
         errors = validator.validate_status_text(text)
         self.assertIn(
             "missing required status field: | Installation / Deployment |",
@@ -58,6 +62,36 @@ class ProjectStatusValidationTests(unittest.TestCase):
         )
         self.assertIn(
             "required headings are not in the expected order",
+            validator.validate_status_text(text),
+        )
+
+    def test_rejects_multiple_labels_in_one_row(self):
+        text = status_document().replace(
+            "| Quelle / Default-Branch | unknown | source |\n"
+            "| Implementiert / Test | unknown | source |",
+            "| Quelle / Default-Branch | Implementiert / Test | source |",
+        )
+        self.assertIn(
+            "missing required status field: | Implementiert / Test |",
+            validator.validate_status_text(text),
+        )
+
+    def test_rejects_rows_without_table_header_and_delimiter(self):
+        text = status_document().replace(
+            "| Schicht | Stand | Beleg |\n| --- | --- | --- |\n", ""
+        )
+        self.assertIn(
+            "missing required status field: | Installation / Deployment |",
+            validator.validate_status_text(text),
+        )
+
+    def test_rejects_field_label_mentioned_in_prose(self):
+        text = status_document().replace(
+            "**Offen / Blockiert:**",
+            "Im Bericht steht **Offen / Blockiert:**",
+        )
+        self.assertIn(
+            "missing required status field: **Offen / Blockiert:**",
             validator.validate_status_text(text),
         )
 

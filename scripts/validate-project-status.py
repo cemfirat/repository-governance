@@ -68,6 +68,35 @@ def visible_markdown_lines(text: str) -> list[str]:
     return visible
 
 
+def table_body_labels(lines: list[str]) -> set[str]:
+    """Find first-column labels in three-column Markdown table bodies."""
+    def cells(line: str) -> list[str]:
+        if not line.startswith("|"):
+            return []
+        parts = re.split(r"(?<!\\)\|", line)[1:]
+        if parts and not parts[-1].strip():
+            parts.pop()
+        return [part.strip() for part in parts]
+
+    labels: set[str] = set()
+    in_table = False
+    for index, line in enumerate(lines):
+        row = cells(line)
+        if in_table and len(row) == 3:
+            labels.add(row[0])
+            continue
+        in_table = False
+        if index + 1 >= len(lines) or len(row) != 3 or not all(row):
+            continue
+        delimiter = cells(lines[index + 1])
+        if len(delimiter) == 3 and all(
+            re.fullmatch(r":?-{3,}:?", cell) for cell in delimiter
+        ):
+            in_table = True
+    labels.difference_update({"---", ":---", "---:", ":---:"})
+    return labels
+
+
 def validate_status_text(text: str) -> list[str]:
     """Return structural errors without asserting that any evidence is true."""
     lines = visible_markdown_lines(text)
@@ -104,11 +133,16 @@ def validate_status_text(text: str) -> list[str]:
     for marker, section in marker_sections.items():
         start, end = section_ranges[section]
         section_lines = lines[start:end]
-        found = (
-            any(line.startswith("|") and marker in line for line in section_lines)
-            if marker.startswith("|")
-            else marker in "\n".join(section_lines)
-        )
+        if marker.startswith("|"):
+            label = marker.strip("| ")
+            found = label in table_body_labels(section_lines)
+        elif section == "preamble" and marker == "**belegter Default-Commit:**":
+            found = any(
+                line.startswith(marker) or f"; {marker}" in line
+                for line in section_lines
+            )
+        else:
+            found = any(line.startswith(marker) for line in section_lines)
         if not found:
             errors.append(f"missing required status field: {marker}")
     return errors
