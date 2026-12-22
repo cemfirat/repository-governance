@@ -14,6 +14,7 @@ jobs:
     with:
       profile: source
       self-test: true
+      npm-policy-ref: ${{ github.sha }}
 
   # Central fixture only, deliberately not in the reusable target scanner.
   npm_registry_fixture:

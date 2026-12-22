@@ -1,8 +1,13 @@
 import ast
 import copy
 import datetime
+import importlib.util
 import json
+import marshal
 from pathlib import Path
+import shutil
+import struct
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -19,6 +24,9 @@ exec(compile(ast.Module(body=module.body[:-1], type_ignores=[]), "<baseline-poli
 GateError = policy["GateError"]
 make_fixture = policy["make_multi_root_fixture"]
 verify = policy["verify_multi_root_fixture"]
+evaluate_npm_multi = policy["evaluate_npm_multi"]
+select_profile = policy["select_profile"]
+POLICY_SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 
 class MultiRootFixtureTest(unittest.TestCase):
@@ -35,7 +43,8 @@ class MultiRootFixtureTest(unittest.TestCase):
             row = {"Target": lock, "Class": "lang-pkgs", "Type": "npm",
                    "Packages": [{"Name": n, "Version": v} for n, v in sorted(pairs)]}
             if vulnerable:
-                row["Vulnerabilities"] = [{"PkgName": n, "InstalledVersion": v, "Severity": "HIGH"}
+                row["Vulnerabilities"] = [{"VulnerabilityID": "FIXTURE-001", "PkgName": n,
+                                           "InstalledVersion": v, "Severity": "HIGH"}
                                           for n, v in sorted(pairs)]
             rows.append(row)
         return {"SchemaVersion": 2, "ArtifactType": "filesystem", "ArtifactName": str(target), "Results": rows}
@@ -62,6 +71,70 @@ class MultiRootFixtureTest(unittest.TestCase):
         report["Results"][2]["Target"] = "./" + report["Results"][2]["Target"]
         self.assertEqual({lock: {pair for pair, _ in entries} for lock, entries in
                           verify(report, self.target, self.expected).items()}, self.expected)
+
+    def test_production_profile_binds_each_workspace_and_lock_root(self):
+        paths = sorted(path.relative_to(self.target).as_posix()
+                       for path in self.target.rglob("*") if path.is_file())
+        self.assertEqual(select_profile(paths, "npm-multi"), {"npm-multi"})
+        with self.assertRaises(GateError):
+            select_profile(["README.md"], "npm-multi")
+        with self.assertRaises(GateError):
+            evaluate_npm_multi(self.report(self.target, {"package-lock.json": {("lodash", "1.0.0")}}),
+                               self.target, ["package.json", "package-lock.json"], POLICY_SCRIPTS)
+
+        report = self.report(self.target, self.expected, vulnerable=True)
+        self.assertEqual(evaluate_npm_multi(report, self.target, paths, POLICY_SCRIPTS),
+                         {"CRITICAL": 0, "HIGH": 4, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0})
+
+        mutations = (
+            lambda value: value["Results"].pop(),
+            lambda value: value["Results"][1].update(Target="tools/independent/package-lock.json"),
+            lambda value: value["Results"][1]["Packages"].append(
+                {"Name": "lodash", "Version": "4.17.20"}),
+            lambda value: value["Results"][1]["Packages"].pop(),
+        )
+        for mutate in mutations:
+            bad = copy.deepcopy(report)
+            mutate(bad)
+            with self.subTest(mutate=mutate), self.assertRaises(GateError):
+                evaluate_npm_multi(bad, self.target, paths, POLICY_SCRIPTS)
+
+        with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+            untrusted_policy = Path(temporary) / "scripts"
+            shutil.copytree(POLICY_SCRIPTS, untrusted_policy,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            module = untrusted_policy / "security_npm_report.py"
+            module.write_bytes(module.read_bytes() + b"\n")
+            with self.assertRaisesRegex(GateError, "does not match workflow pin"):
+                evaluate_npm_multi(report, self.target, paths, untrusted_policy)
+
+    def test_untrusted_policy_bytecode_is_not_imported(self):
+        report = self.report(self.target, self.expected)
+        paths = sorted(path.relative_to(self.target).as_posix()
+                       for path in self.target.rglob("*") if path.is_file())
+        with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+            untrusted_policy = Path(temporary) / "scripts"
+            shutil.copytree(POLICY_SCRIPTS, untrusted_policy,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            source = untrusted_policy / "security_npm_report.py"
+            cache = Path(importlib.util.cache_from_source(str(source)))
+            cache.parent.mkdir()
+            code = compile("raise RuntimeError('untrusted policy bytecode executed')",
+                           str(source), "exec")
+            cache.write_bytes(importlib.util.MAGIC_NUMBER
+                              + struct.pack("<III", 0, int(source.stat().st_mtime), source.stat().st_size)
+                              + marshal.dumps(code))
+
+            names = ("security_npm_scope", "security_npm_resolution",
+                     "security_npm_semver", "security_npm_report")
+            previous_modules = {name: sys.modules.pop(name) for name in names if name in sys.modules}
+            try:
+                counts = evaluate_npm_multi(report, self.target, paths, untrusted_policy)
+                self.assertEqual(counts, {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0})
+            finally:
+                for name in names:
+                    sys.modules.pop(name, None)
+                sys.modules.update(previous_modules)
 
     def test_invalid_report_and_unaccounted_evidence(self):
         good = self.report(self.target, self.expected, vulnerable=True)
@@ -196,10 +269,10 @@ class MultiRootFixtureTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as work, self.subTest(fault=fault):
                 with patch.dict(policy, {"scanner": self.fake_scanner(fault)}):
                     if fault is None:
-                        policy["self_test_multi_root"](Path("/unused"), Path(work).resolve())
+                        policy["self_test_multi_root"](Path("/unused"), Path(work).resolve(), POLICY_SCRIPTS)
                     else:
                         with self.assertRaises(GateError):
-                            policy["self_test_multi_root"](Path("/unused"), Path(work).resolve())
+                            policy["self_test_multi_root"](Path("/unused"), Path(work).resolve(), POLICY_SCRIPTS)
 
 
     def test_self_test_rejects_contaminated_clean_and_vulnerable_reports(self):
@@ -209,7 +282,7 @@ class MultiRootFixtureTest(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as work, self.subTest(fault=fault):
                     with patch.dict(policy, {"scanner": self.fake_scanner(fault)}):
                         with self.assertRaisesRegex(GateError, "Unexpected fixture lock package/version evidence"):
-                            policy["self_test_multi_root"](Path("/unused"), Path(work).resolve())
+                            policy["self_test_multi_root"](Path("/unused"), Path(work).resolve(), POLICY_SCRIPTS)
 
     def test_scanner_rejects_missing_failed_and_stale_evidence(self):
         # Exercise the unchanged scanner wrapper with simulated process/DB
