@@ -132,6 +132,31 @@ class SecurityGitFormatsTest(unittest.TestCase):
         with self.assertRaises(drift.EvidenceError):
             drift.git_blob(b"data", 63)
 
+    def test_enrollment_caller_blob_matches_both_git_object_formats(self):
+        prefix = f"repos/{REPO}"
+        for width in (40, 64):
+            with self.subTest(width=width):
+                head = "b" * width
+                source = enrollment.render(PIN, "npm-multi", "marker").encode()
+                blob = drift.git_blob(source, width)
+                data = {
+                    prefix: {"default_branch": "main", "fork": False},
+                    prefix + "/branches/main": {"commit": {"sha": head}},
+                    prefix + f"/git/trees/{head}?recursive=1": {"truncated": False, "tree": [
+                        {"path": enrollment.CALLER, "type": "blob", "mode": "100644", "sha": blob}]},
+                    prefix + f"/contents/{enrollment.CALLER}?ref={head}":
+                        file_evidence(enrollment.CALLER, source, width),
+                    prefix + "/rulesets?per_page=100": [],
+                }
+                class FakeGitHub:
+                    def get(self, path):
+                        return data[path]
+
+                result = enrollment.inspect(FakeGitHub(), REPO, PIN)
+                self.assertEqual(result["status"], "CALLER_ONLY")
+                self.assertEqual(result["sha"], head)
+                self.assertEqual(result["profile"], "npm-multi")
+
 
 if __name__ == "__main__":
     unittest.main()
